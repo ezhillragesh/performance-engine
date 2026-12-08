@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/performance-engine)](https://www.npmjs.com/package/performance-engine)
+[![Demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ezhillragesh.github.io/performance-engine/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
 **Perf Intelligence** explains why a web UI is slow. It is a frontend performance and accessibility
@@ -16,6 +17,8 @@ It has three parts:
 - **Perf Intelligence DevTools**: a Chrome extension (MV3) with a DevTools panel. It works on any site,
   with or without the library.
 - **A demo app** that produces every detectable problem on demand, with a fixed version of each.
+  **Live: [ezhillragesh.github.io/performance-engine](https://ezhillragesh.github.io/performance-engine/)**
+  (open it with the extension installed to watch the insights appear).
 
 ## Why
 

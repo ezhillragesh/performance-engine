@@ -84,6 +84,11 @@ The page still issues ordinary `fetch` requests, which go through the engine's n
 
 ### Deploy (GitHub Pages or any static host)
 
+The live demo at <https://ezhillragesh.github.io/performance-engine/> is deployed by
+[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) on every push to `main` that touches
+`core/` or `demo/`. It sets `DEMO_BASE` from the Pages base path. The Service Worker is scoped to that
+sub-path, so it never touches other sites on the same `github.io` origin. To build for another host:
+
 ```sh
 DEMO_BASE=/performance-engine/ npm run build   # base path for https://<user>.github.io/performance-engine/
 # upload dist/ as-is
@@ -114,6 +119,12 @@ npx playwright test --project=prod   # one project
 - the Workspace loads mail through the mock API, and using it produces no cost-bearing insight. Count-only render notes stay at low or medium severity: a click that mounts a list re-renders 6+ cheap components;
 - tab switches (mouse, arrow keys, `1`/`2`/`3`) keep state and create no insights;
 - no unexpected console errors.
+
+"Creates nothing" checks (Healthy control, Workspace, tab switches) count only what happens after the page has settled (page load can produce real long tasks on a slow CPU). They stay strict on every structural rule, but tolerate the machine-timed ones (`long-task`, `interaction-render-latency`, `slow-interaction`) at low or medium severity: a 60 ms frame on a shared CI runner is 20 ms on a laptop. A high or critical one still fails. To reproduce a slow CI runner locally, throttle the page's CPU:
+
+```sh
+E2E_CPU_THROTTLE=3 npm run e2e    # 3x slower CPU via the DevTools protocol; unset = no throttling
+```
 
 Reports go to `playwright-report/` and `test-results/` (git-ignored).
 

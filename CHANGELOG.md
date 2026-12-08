@@ -8,7 +8,23 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0, a minor version may
 contain breaking changes, and they are listed under **Changed** or **Removed** with a migration note.
 
-## [0.4.0] - Unreleased
+## [Unreleased]
+
+### Added
+
+- Demo: live at <https://ezhillragesh.github.io/performance-engine/>, deployed by a new GitHub Pages
+  workflow (`.github/workflows/pages.yml`).
+- Demo e2e: `E2E_CPU_THROTTLE=<rate>` slows the page's CPU to reproduce slow CI runners locally.
+
+### Fixed
+
+- Demo e2e: "creates nothing" checks (Healthy control, Workspace, tab switches) no longer fail on slow
+  CI runners. They ignore page-load work and tolerate low or medium long tasks, which measure the
+  machine rather than the demo, while staying strict on every structural rule.
+- Release workflow: a tag whose version is already on npm skips `npm publish` instead of failing, and
+  still creates the GitHub release.
+
+## [0.4.0] - 2026-11-11
 
 ### Added
 
@@ -172,5 +188,6 @@ The initial prototype: DOM, `fetch`/XHR and manual render tracking, a bounded ev
 events), six rule-based issue types, and a DevTools panel fed by continuous `INSIGHTS_UPDATE` and
 `EVENTS_UPDATE` messages.
 
-[0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...HEAD
+[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...v0.4.0
 [0.3.0]: https://github.com/ezhillragesh/performance-engine/tree/a361c86
