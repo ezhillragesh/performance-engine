@@ -23,6 +23,43 @@ export function now(page: Page): Promise<number> {
   return page.evaluate(() => performance.now())
 }
 
+/**
+ * `performance.now()` once the page is idle (page-load work finished). Page load itself can
+ * produce real long tasks on a slow CPU (bundle parse + first render); tests that assert "this
+ * action creates nothing" start counting here.
+ */
+export function settled(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        // e2e files compile without DOM types; these run in the page.
+        const w = globalThis as unknown as {
+          requestAnimationFrame(callback: () => void): void
+          requestIdleCallback(callback: () => void, options: { timeout: number }): void
+        }
+        w.requestAnimationFrame(() => w.requestIdleCallback(() => resolve(performance.now()), { timeout: 5_000 }))
+      }),
+  )
+}
+
+/**
+ * Rules that measure wall-clock main-thread time. Their result depends on the machine: a 60ms
+ * frame on a shared CI runner is 20ms on a laptop. "Creates nothing" checks tolerate them at
+ * low / medium severity (< 200ms) and still fail on high / critical ones; every other rule
+ * (renders, wasted renders, network, keystrokes, thrashing, slow components) stays strict.
+ */
+const MACHINE_TIMED = new Set(['long-task', 'interaction-render-latency', 'slow-interaction'])
+
+/** Insights that indicate a real problem whatever the machine speed. */
+export function problems(insights: InsightSummary[]): InsightSummary[] {
+  return insights.filter((insight) => !MACHINE_TIMED.has(insight.issueType) || insight.severity === 'high' || insight.severity === 'critical')
+}
+
+/** Insights whose window ends at or after `since`; budget insights (no window) always count. */
+export function since(insights: InsightSummary[], start: number): InsightSummary[] {
+  return insights.filter((insight) => insight.windowEnd === null || insight.windowEnd >= start)
+}
+
 /** Collects console errors and uncaught exceptions; `allow` filters expected ones. */
 export function watchConsole(page: Page): { errors: string[] } {
   const errors: string[] = []
@@ -33,8 +70,21 @@ export function watchConsole(page: Page): { errors: string[] } {
   return { errors }
 }
 
+/**
+ * E2E_CPU_THROTTLE=4 slows the page's CPU (Chrome DevTools Protocol) to reproduce slow CI
+ * runners locally. Unset or 1 = no throttling.
+ */
+const CPU_THROTTLE = Number(process.env.E2E_CPU_THROTTLE ?? 1)
+
+async function throttle(page: Page): Promise<void> {
+  if (!(CPU_THROTTLE > 1)) return
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE })
+}
+
 /** Opens a tab by hash and waits until React has committed it. */
 export async function openTab(page: Page, tab: 'workspace' | 'lab' | 'about'): Promise<void> {
+  await throttle(page)
   await page.goto(`./#${tab}`)
   await expect(page.locator(`#app-panel-${tab}`)).toBeVisible()
 }

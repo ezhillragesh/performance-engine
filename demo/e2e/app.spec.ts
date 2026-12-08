@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { now, openTab, readInsights, watchConsole, type InsightSummary } from './helpers'
+import { openTab, problems, readInsights, settled, since, watchConsole, type InsightSummary } from './helpers'
 
 /**
  * Count-only render rules (no cost threshold) note any click that re-renders 6+ components,
@@ -18,7 +18,7 @@ test.describe('Workspace (the control surface)', () => {
     const rows = page.locator('.message-row')
     await expect(rows.first()).toBeVisible()
     expect(await rows.count()).toBe(10) // 12 seeded messages, 2 archived
-    const since = await now(page)
+    const start = await settled(page)
 
     await rows.nth(2).click()
     await expect(rows.nth(2)).toHaveAttribute('aria-current', 'true')
@@ -36,14 +36,14 @@ test.describe('Workspace (the control surface)', () => {
 
     // Let an analysis tick (1.5s) run over everything above.
     await page.waitForTimeout(2_500)
-    const fromUse = (await readInsights(page)).filter((i) => i.windowEnd === null || i.windowEnd >= since)
-    expect(costly(fromUse)).toEqual([])
+    expect(costly(problems(since(await readInsights(page), start)))).toEqual([])
     expect(console.errors).toEqual([])
   })
 
   test('tab switches keep state and do not create insights', async ({ page }) => {
     await openTab(page, 'workspace')
     await expect(page.locator('.message-row').first()).toBeVisible()
+    const start = await settled(page)
     const tabs = page.getByRole('tablist', { name: 'Sections' })
 
     await tabs.getByRole('tab', { name: 'Scenario Lab' }).click()
@@ -60,6 +60,6 @@ test.describe('Workspace (the control surface)', () => {
     await expect(page.locator('.message-row').first()).toBeVisible()
 
     await page.waitForTimeout(2_500)
-    expect(await readInsights(page)).toEqual([])
+    expect(problems(since(await readInsights(page), start))).toEqual([])
   })
 })
