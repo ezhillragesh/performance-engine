@@ -17,7 +17,8 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 - npm package page: the README now opens with a one-line summary, badges, links to the live demo, the
   extension, the API reference and the changelog, an example insight and a contents list. The
   Configuration table has a header for its description column. The package `homepage` is the live
-  demo. It also shows a screenshot of the DevTools panel.
+  demo. It also shows a screenshot of the DevTools panel and a "Use it in 3 steps" section, and the
+  package description says in plain words what it does.
 - Extension: a new icon (a pulse line on the teal tile) in place of the plain tile, readable at 16 px in
   the toolbar.
 - Repository README: leads with what the project does, a panel screenshot and how to install the
