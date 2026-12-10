@@ -34,3 +34,6 @@ updates:
     ignore:
       - dependency-name: axe-core
       - dependency-name: accessibility-checker-engine
+      # typescript-eslint 8 supports TypeScript < 6.1; lift once it supports 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
