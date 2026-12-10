@@ -1,20 +1,46 @@
 # performance-engine
 
-In-browser performance intelligence for frontend apps. It records what happens after each user
-interaction (renders, requests, long tasks, browser-measured latency), groups it into **causal
-traces**, and turns that into **insights with evidence**: what was slow, why, how sure it is, and
-what to change. It also measures **Core Web Vitals** with attribution, evaluates **performance
-budgets**, and ships a runtime **accessibility audit**.
+[![npm version](https://img.shields.io/npm/v/performance-engine)](https://www.npmjs.com/package/performance-engine) [![CI](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml) [![types](https://img.shields.io/npm/types/performance-engine)](https://www.npmjs.com/package/performance-engine) [![license](https://img.shields.io/npm/l/performance-engine)](https://github.com/ezhillragesh/performance-engine/blob/main/core/LICENSE)
 
-- Zero runtime dependencies, ESM, TypeScript types included, tree-shakable (`sideEffects: false`).
-- Framework-agnostic core. React gets automatic per-component render instrumentation.
-- Safe to import and start during SSR: nothing runs at import time, and trackers that need a DOM
-  do nothing in Node.
-- Pairs with the companion [Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension),
-  which shows traces, insights, vitals and the accessibility audit in a Chrome DevTools panel.
+**Find out why a UI interaction was slow, not just that it was.** `performance-engine` links every
+click and keystroke to the renders, requests and main-thread work it caused, then explains the
+problem in plain language with the evidence behind it.
 
-Full API reference: [docs/CORE_API.md](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md).
-Wire protocol: [docs/PROTOCOL.md](https://github.com/ezhillragesh/performance-engine/blob/main/docs/PROTOCOL.md).
+**[Live demo](https://ezhillragesh.github.io/performance-engine/)** · [DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension) · [API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) · [Changelog](https://github.com/ezhillragesh/performance-engine/blob/main/CHANGELOG.md)
+
+## What you get
+
+An insight looks like this (the wording comes from the `network-blocking-render` rule; the numbers
+are an example):
+
+> **GET /api/invoices took 900ms; 6 render(s) waited for its response.** (high, confidence 0.9)
+>
+> **Cause:** Rendering of InvoiceTable depends on the response of /api/invoices, so the UI update is
+> delayed by the full request time.
+>
+> **Fix:** Show pending/optimistic UI, cache or prefetch /api/invoices (stale-while-revalidate), or
+> split the response so InvoiceTable can render earlier.
+>
+> **Evidence:** request duration 900 ms (threshold 500) · renders within 200 ms after the response: 6
+> (threshold 2), each linked to the events that produced it.
+
+Ten rules cover slow interactions, render bursts, keystroke render loops, wasted renders, slow
+components, state thrashing, network-blocked renders, long tasks and budgets. Alongside them:
+
+- **Core Web Vitals with attribution** (LCP, INP, CLS, FCP, TTFB). The INP interaction links to the
+  trace of what it rendered and fetched.
+- **Performance budgets** with pass / warn / fail results.
+- **A runtime accessibility audit** (WCAG 2.2), optional and only bundled if you import it.
+- **Zero runtime dependencies**, ESM, TypeScript types, tree-shakable (`sideEffects: false`).
+- **Framework-agnostic.** React gets automatic per-component render instrumentation; other
+  frameworks report renders with one call.
+- **Safe in SSR and production.** Nothing runs at import time, memory is bounded, `sampleRate`
+  limits it to a share of page loads, and instrumentation never throws into your app.
+
+Results come back through callbacks and getters in your code, or show up in the companion
+[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension).
+
+**Contents:** [Install](#install) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Insights](#insights) · [Budgets](#budgets) · [Core Web Vitals](#core-web-vitals) · [Custom rules](#custom-rules) · [Accessibility audit](#accessibility-audit) · [DevTools extension](#devtools-extension) · [Browser support and overhead](#browser-support-and-overhead)
 
 ## Install
 
@@ -112,7 +138,7 @@ response arrives, so the renders caused by the response belong to the click that
 
 `initPerfEngine(config?)` returns a session. It replaces any previous session.
 
-| Option | Default | |
+| Option | Default | What it does |
 | --- | --- | --- |
 | `trackEvents` | `true` | click, dblclick, input, change, keydown, submit, pointerdown (capture phase, passive) |
 | `trackNetwork` | `true` | fetch + XHR (browsers only; URLs are reduced to path + parameter names) |
@@ -128,7 +154,7 @@ response arrives, so the renders caused by the response belong to the click that
 | `replaceDefaultRules` | `false` | run only `customRules` |
 | `interactionWindowMs` | `300` | grouping window for events recorded without a trace |
 | `devtools` | `true` | DevTools bridge; `{ snapshotIntervalMs, maxEvents }` or `false` |
-| `onInsights` | | called with the full insight list whenever it changes |
+| `onInsights` | none | called with the full insight list whenever it changes |
 | `debug` | `false` | console diagnostics |
 
 The session: `getInsights()`, `getTraces()`, `getSummary()`, `getWebVitals()`, `getEvents()`,
