@@ -38,7 +38,9 @@ components, state thrashing, network-blocked renders, long tasks and budgets. Al
   limits it to a share of page loads, and instrumentation never throws into your app.
 
 Results come back through callbacks and getters in your code, or show up in the companion
-[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension).
+[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension):
+
+![The Perf Intelligence DevTools panel showing a "Network blocking render" insight with its cause, fix, confidence and evidence](https://raw.githubusercontent.com/ezhillragesh/performance-engine/main/docs/images/panel-insight.png)
 
 **Contents:** [Install](#install) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Insights](#insights) · [Budgets](#budgets) · [Core Web Vitals](#core-web-vitals) · [Custom rules](#custom-rules) · [Accessibility audit](#accessibility-audit) · [DevTools extension](#devtools-extension) · [Browser support and overhead](#browser-support-and-overhead)
 

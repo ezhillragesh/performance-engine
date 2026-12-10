@@ -17,16 +17,25 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 - npm package page: the README now opens with a one-line summary, badges, links to the live demo, the
   extension, the API reference and the changelog, an example insight and a contents list. The
   Configuration table has a header for its description column. The package `homepage` is the live
-  demo.
+  demo. It also shows a screenshot of the DevTools panel.
+- Extension: a new icon (a pulse line on the teal tile) in place of the plain tile, readable at 16 px in
+  the toolbar.
+- Repository README: leads with what the project does, a panel screenshot and how to install the
+  extension and the npm package. Screenshots of the other views follow, and contributor material
+  comes later.
 
 ### Added
 
 - Demo: live at <https://ezhillragesh.github.io/performance-engine/>, deployed by a new GitHub Pages
   workflow (`.github/workflows/pages.yml`).
 - Demo e2e: `E2E_CPU_THROTTLE=<rate>` slows the page's CPU to reproduce slow CI runners locally.
+- `store/chrome-web-store/`: a Chrome Web Store listing kit (description, permission justifications,
+  privacy answers, 1280×800 screenshots, promo tiles, store icon).
 
 ### Fixed
 
+- Extension, Traces view: the duration label of a span that covers almost the whole waterfall no
+  longer overlaps the span's name. It now sits over the end of the bar.
 - Demo e2e: "creates nothing" checks (Healthy control, Workspace, tab switches) no longer fail on slow
   CI runners. They ignore page-load work and tolerate low or medium long tasks, which measure the
   machine rather than the demo, while staying strict on every structural rule.
