@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Perf Intelligence DevTools",
   "short_name": "Perf Intelligence",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Explains slow clicks: causal traces from interaction to requests and React renders, insights, Web Vitals, a11y audit.",
   "homepage_url": "https://github.com/ezhillragesh/performance-engine",
   "minimum_chrome_version": "116",

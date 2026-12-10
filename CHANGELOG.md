@@ -10,6 +10,15 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-10
+
+### Changed
+
+- npm package page: the README now opens with a one-line summary, badges, links to the live demo, the
+  extension, the API reference and the changelog, an example insight and a contents list. The
+  Configuration table has a header for its description column. The package `homepage` is the live
+  demo.
+
 ### Added
 
 - Demo: live at <https://ezhillragesh.github.io/performance-engine/>, deployed by a new GitHub Pages
@@ -188,6 +197,7 @@ The initial prototype: DOM, `fetch`/XHR and manual render tracking, a bounded ev
 events), six rule-based issue types, and a DevTools panel fed by continuous `INSIGHTS_UPDATE` and
 `EVENTS_UPDATE` messages.
 
-[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...v0.4.0
 [0.3.0]: https://github.com/ezhillragesh/performance-engine/tree/a361c86
