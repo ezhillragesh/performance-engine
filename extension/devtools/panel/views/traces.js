@@ -216,10 +216,12 @@ function waterfall(trace) {
             { class: "wf-track" },
             ticks.map((t) => h("span", { class: "wf-grid", style: { left: `${(t / span) * 100}%` } })),
             h("span", { class: `wf-bar kind-${sp.kind}`, style: { left: pct(sp.start), width: `max(2px, ${((sp.end - sp.start) / span) * 100}%)` } }),
-            // Label sits right of the bar, or left of it when the bar ends near the edge.
-            (sp.end - start) / span > 0.8
-              ? h("span", { class: "wf-dur caption num", style: { right: `calc(${100 - ((sp.start - start) / span) * 100}% + 4px)` }, text: formatMs(sp.end - sp.start) })
-              : h("span", { class: "wf-dur caption num", style: { left: `calc(${pct(sp.end)} + 4px)` }, text: formatMs(sp.end - sp.start) }),
+            // Label sits right of the bar, else left of it, else (a bar spanning the track) over its end.
+            (sp.end - start) / span <= 0.8
+              ? h("span", { class: "wf-dur caption num", style: { left: `calc(${pct(sp.end)} + 4px)` }, text: formatMs(sp.end - sp.start) })
+              : (sp.start - start) / span >= 0.2
+                ? h("span", { class: "wf-dur caption num", style: { right: `calc(${100 - ((sp.start - start) / span) * 100}% + 4px)` }, text: formatMs(sp.end - sp.start) })
+                : h("span", { class: "wf-dur wf-dur-over caption num", style: { right: `calc(${100 - ((sp.end - start) / span) * 100}% + 2px)` }, text: formatMs(sp.end - sp.start) }),
           ),
         ),
       ),
