@@ -10,6 +10,26 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-10
+
+No API or behaviour changes.
+
+### Changed
+
+- npm package: built with TypeScript 7 (`dist` output and type declarations checked by the same
+  consumer tests: Node without a DOM, `tsc` with bundler / node16 / nodenext resolution, esbuild
+  tree-shaking). More search keywords.
+- Releases publish to npm from GitHub Actions through npm trusted publishing (OIDC, with provenance),
+  with no token.
+- Extension and README: install steps point straight at the zip on the latest GitHub release.
+
+### Internal
+
+- Tests run on jsdom 31. In it the accessibility engines can prove a colour-contrast failure that older
+  jsdom could only flag for review, and the tests accept both.
+- Demo: React 19.3, Vite 8.3, ESLint 10 and other updates. It stays on TypeScript 5.9 until
+  typescript-eslint supports TypeScript 7.
+
 ## [0.4.1] - 2026-12-10
 
 ### Changed
@@ -207,7 +227,8 @@ The initial prototype: DOM, `fetch`/XHR and manual render tracking, a bounded ev
 events), six rule-based issue types, and a DevTools panel fed by continuous `INSIGHTS_UPDATE` and
 `EVENTS_UPDATE` messages.
 
-[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...v0.4.0
 [0.3.0]: https://github.com/ezhillragesh/performance-engine/tree/a361c86

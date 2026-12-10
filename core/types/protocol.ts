@@ -7,7 +7,7 @@ import type { Insight, PerformanceBudgets, SessionSummary, TraceSummary } from "
 import type { WebVitals } from "./vitals.js";
 
 /** Version of this engine (= the npm package version), reported in HELLO and snapshots. */
-export const ENGINE_VERSION = "0.4.1";
+export const ENGINE_VERSION = "0.4.2";
 export const PROTOCOL_VERSION = 2;
 export const PAGE_MESSAGE_SOURCE = "perf-engine";
 export const PANEL_MESSAGE_SOURCE = "perf-engine-devtools";
