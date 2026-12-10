@@ -14,6 +14,7 @@ measured evidence and a suggested fix. You read them in a Chrome DevTools panel.
 **[Try the live demo](https://ezhillragesh.github.io/performance-engine/)** ·
 [Install the extension](#install-the-extension-any-site-no-code-changes) ·
 [npm package](https://www.npmjs.com/package/performance-engine) ·
+[Read the story behind it](https://medium.com/@ezhillragesh/i-knew-what-rendered-i-wanted-to-know-which-click-caused-it-fe4c3f85dd6b) ·
 [API reference](./docs/CORE_API.md)
 
 ![The Insights view: "Network blocking render" with its cause, suggested fix, confidence and evidence](./docs/images/panel-insight.png)

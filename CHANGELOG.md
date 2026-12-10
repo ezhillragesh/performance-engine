@@ -10,6 +10,10 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 
 ## [Unreleased]
 
+### Changed
+
+- READMEs link to the article explaining why the project exists and how causal tracing works.
+
 ## [0.4.2] - 2026-12-10
 
 No API or behaviour changes.

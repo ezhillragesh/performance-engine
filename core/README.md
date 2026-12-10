@@ -6,7 +6,7 @@
 click and keystroke to the renders, requests and main-thread work it caused, then explains the
 problem in plain language with the evidence behind it.
 
-**[Live demo](https://ezhillragesh.github.io/performance-engine/)** · [DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension) · [API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) · [Changelog](https://github.com/ezhillragesh/performance-engine/blob/main/CHANGELOG.md)
+**[Live demo](https://ezhillragesh.github.io/performance-engine/)** · [DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension) · [API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) · [Changelog](https://github.com/ezhillragesh/performance-engine/blob/main/CHANGELOG.md) · [Why I built it](https://medium.com/@ezhillragesh/i-knew-what-rendered-i-wanted-to-know-which-click-caused-it-fe4c3f85dd6b)
 
 ## What you get
 
