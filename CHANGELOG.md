@@ -8,7 +8,42 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0, a minor version may
 contain breaking changes, and they are listed under **Changed** or **Removed** with a migration note.
 
-## [0.4.0] - Unreleased
+## [Unreleased]
+
+## [0.4.1] - 2026-12-10
+
+### Changed
+
+- npm package page: the README now opens with a one-line summary, badges, links to the live demo, the
+  extension, the API reference and the changelog, an example insight and a contents list. The
+  Configuration table has a header for its description column. The package `homepage` is the live
+  demo. It also shows a screenshot of the DevTools panel and a "Use it in 3 steps" section, and the
+  package description says in plain words what it does.
+- Extension: a new icon (a pulse line on the teal tile) in place of the plain tile, readable at 16 px in
+  the toolbar.
+- Repository README: leads with what the project does, a panel screenshot and how to install the
+  extension and the npm package. Screenshots of the other views follow, and contributor material
+  comes later.
+
+### Added
+
+- Demo: live at <https://ezhillragesh.github.io/performance-engine/>, deployed by a new GitHub Pages
+  workflow (`.github/workflows/pages.yml`).
+- Demo e2e: `E2E_CPU_THROTTLE=<rate>` slows the page's CPU to reproduce slow CI runners locally.
+- `store/chrome-web-store/`: a Chrome Web Store listing kit (description, permission justifications,
+  privacy answers, 1280×800 screenshots, promo tiles, store icon).
+
+### Fixed
+
+- Extension, Traces view: the duration label of a span that covers almost the whole waterfall no
+  longer overlaps the span's name. It now sits over the end of the bar.
+- Demo e2e: "creates nothing" checks (Healthy control, Workspace, tab switches) no longer fail on slow
+  CI runners. They ignore page-load work and tolerate low or medium long tasks, which measure the
+  machine rather than the demo, while staying strict on every structural rule.
+- Release workflow: a tag whose version is already on npm skips `npm publish` instead of failing, and
+  still creates the GitHub release.
+
+## [0.4.0] - 2026-11-11
 
 ### Added
 
@@ -172,5 +207,7 @@ The initial prototype: DOM, `fetch`/XHR and manual render tracking, a bounded ev
 events), six rule-based issue types, and a DevTools panel fed by continuous `INSIGHTS_UPDATE` and
 `EVENTS_UPDATE` messages.
 
-[0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...HEAD
+[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...v0.4.0
 [0.3.0]: https://github.com/ezhillragesh/performance-engine/tree/a361c86

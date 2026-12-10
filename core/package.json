@@ -1,7 +1,7 @@
 {
   "name": "performance-engine",
-  "version": "0.4.0",
-  "description": "In-browser frontend performance intelligence: causal interaction traces, React render instrumentation, evidence-based insights, Core Web Vitals, budgets and an accessibility audit. Zero dependencies.",
+  "version": "0.4.1",
+  "description": "Find out why your web app feels slow. Links each click to the requests, React renders and long tasks it caused, and explains the problem with evidence and a fix. Web Vitals, budgets, a11y audit. Zero dependencies.",
   "keywords": [
     "performance",
     "web-performance",
@@ -24,7 +24,7 @@
     "a11y",
     "wcag"
   ],
-  "homepage": "https://github.com/ezhillragesh/performance-engine/tree/main/core#readme",
+  "homepage": "https://ezhillragesh.github.io/performance-engine/",
   "bugs": {
     "url": "https://github.com/ezhillragesh/performance-engine/issues"
   },

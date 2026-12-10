@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { badge, card, now, openTab, readInsights, run, setFixed, watchConsole, type InsightSummary } from './helpers'
+import { badge, card, now, openTab, readInsights, problems, run, setFixed, settled, since, watchConsole, type InsightSummary } from './helpers'
 
 /**
  * Every Scenario Lab card, both variants, on a fresh page each:
@@ -35,13 +35,13 @@ const CASES: Case[] = [
   { id: 'request-failure', issueTypes: ['network-blocking-render', 'budget-exceeded'], source: /api\/slow|networkRequestMs/ },
 ]
 
-/** Insights of the expected kind produced after `since`. Budget insights have no window: any one counts. */
-function relevant(insights: InsightSummary[], scenario: Case, since: number): InsightSummary[] {
+/** Insights of the expected kind produced after `start`. Budget insights have no window: any one counts. */
+function relevant(insights: InsightSummary[], scenario: Case, start: number): InsightSummary[] {
   return insights.filter(
     (insight) =>
       scenario.issueTypes.includes(insight.issueType) &&
       (!scenario.source || scenario.source.test(insight.source)) &&
-      (insight.windowEnd === null || insight.windowEnd >= since),
+      (insight.windowEnd === null || insight.windowEnd >= start),
   )
 }
 
@@ -51,10 +51,10 @@ test.describe('Scenario Lab', () => {
       const console = watchConsole(page)
       await openTab(page, 'lab')
       const target = card(page, scenario.id)
-      const since = await now(page)
+      const start = await now(page)
       await run(target)
       await expect(target).toHaveAttribute('data-status', 'detected', { timeout: 15_000 })
-      expect(relevant(await readInsights(page), scenario, since).length).toBeGreaterThan(0)
+      expect(relevant(await readInsights(page), scenario, start).length).toBeGreaterThan(0)
       // The only expected console error is the deliberate HTTP 500.
       expect(console.errors.filter((error) => !/status of 500/.test(error))).toEqual([])
     })
@@ -65,12 +65,12 @@ test.describe('Scenario Lab', () => {
       const target = card(page, scenario.id)
       await setFixed(target)
       await scenario.beforeFixedRun?.(page)
-      const since = await now(page)
+      const start = await now(page)
       await run(target)
       // "missed" on a Fixed card is the success state: the run timed out with no matching insight.
       await expect(target).toHaveAttribute('data-status', 'missed', { timeout: 15_000 })
       await expect(badge(target)).toHaveText(/Fixed · no insight/)
-      expect(relevant(await readInsights(page), scenario, since)).toEqual([])
+      expect(relevant(await readInsights(page), scenario, start)).toEqual([])
       expect(console.errors).toEqual([])
     })
   }
@@ -79,9 +79,10 @@ test.describe('Scenario Lab', () => {
     const console = watchConsole(page)
     await openTab(page, 'lab')
     const target = card(page, 'healthy')
+    const start = await settled(page)
     await run(target)
     await expect(target).toHaveAttribute('data-status', 'clean', { timeout: 15_000 })
-    expect(await readInsights(page)).toEqual([])
+    expect(problems(since(await readInsights(page), start))).toEqual([])
     expect(console.errors).toEqual([])
   })
 

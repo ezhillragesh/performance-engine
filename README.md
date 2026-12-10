@@ -2,20 +2,103 @@
 
 [![CI](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/performance-engine)](https://www.npmjs.com/package/performance-engine)
+[![Demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ezhillragesh.github.io/performance-engine/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-**Perf Intelligence** explains why a web UI is slow. It is a frontend performance and accessibility
-diagnosis toolkit that runs in the browser. It links every click and keystroke to the requests,
-React renders and main-thread work it caused, and turns those causal traces into plain-language
-insights with measured evidence and a suggested fix. You read them in a Chrome DevTools panel.
+**Know why a click was slow, not just that it was.**
 
-It has three parts:
+Perf Intelligence follows every click and keystroke through the requests, React renders and
+main-thread work it caused, and turns those causal traces into plain-language insights with
+measured evidence and a suggested fix. You read them in a Chrome DevTools panel.
 
-- **`performance-engine`**: a dependency-free TypeScript library (npm) that captures and analyses
-  events inside your app.
-- **Perf Intelligence DevTools**: a Chrome extension (MV3) with a DevTools panel. It works on any site,
-  with or without the library.
-- **A demo app** that produces every detectable problem on demand, with a fixed version of each.
+**[Try the live demo](https://ezhillragesh.github.io/performance-engine/)** ·
+[Install the extension](#install-the-extension-any-site-no-code-changes) ·
+[npm package](https://www.npmjs.com/package/performance-engine) ·
+[API reference](./docs/CORE_API.md)
+
+![The Insights view: "Network blocking render" with its cause, suggested fix, confidence and evidence](./docs/images/panel-insight.png)
+
+It comes in two parts that work alone or together:
+
+- **Perf Intelligence DevTools**, a Chrome extension. Open DevTools on any site and it works, with
+  no code changes. One click per site adds full causal traces and React render data.
+- **[`performance-engine`](https://www.npmjs.com/package/performance-engine)**, a dependency-free
+  TypeScript library (about 25 kB gzip) for your own app: the highest fidelity, custom budgets, and the
+  same analysis available in code and CI.
+
+## Get started
+
+### Install the extension (any site, no code changes)
+
+1. Download `perf-intelligence-devtools-<version>.zip` from the
+   [latest release](https://github.com/ezhillragesh/performance-engine/releases/latest) and unzip it.
+   (A Chrome Web Store listing is on its way.)
+2. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick
+   the unzipped folder.
+3. Open any site, then DevTools → **Perf Intelligence**. It starts in **DevTools only** mode: Web
+   Vitals, network, interactions, long tasks, insights and the accessibility audit.
+4. For traces, React renders and components, click **Enable on this site** in the panel or the
+   toolbar popup. Chrome asks for access to that one origin, and the page reloads with the injected
+   engine. You can disable it, or remove the site's access, at any time from the panel, the popup or
+   Chrome.
+
+The full user guide is [docs/EXTENSION.md](./docs/EXTENSION.md), and what the extension reads and
+stores is in [docs/PRIVACY.md](./docs/PRIVACY.md). If the page also bundles `performance-engine`, the
+app engine takes over and only one engine reports.
+
+### Add the npm package to your app (full fidelity, custom rules and budgets)
+
+```sh
+npm install performance-engine
+```
+
+```ts
+// src/perf.ts: import this FIRST in your entry file, before react-dom loads
+import { instrumentReact, initPerfEngine } from "performance-engine";
+
+instrumentReact(); // hooks React commits. Must run before react-dom is evaluated
+export const session = initPerfEngine({
+  budgets: { interactionLatencyMs: 200 },
+  onInsights: (insights) => console.table(insights.map((i) => ({ severity: i.severity, issue: i.issueType, message: i.message }))),
+});
+```
+
+```ts
+// src/main.tsx
+import "./perf";
+import { createRoot } from "react-dom/client";
+// ...
+```
+
+Then install the extension (above) and open DevTools → **Perf Intelligence**. The toolbar shows
+**App engine**. Without React, skip `instrumentReact()`; network, interaction and main-thread analysis
+work for any framework. Everything is a no-op during SSR. The engine starts its DevTools bridge
+automatically. Apart from a one-time HELLO, it sends nothing until a panel is open.
+
+You can also use the results in code or CI:
+
+```ts
+import { analyzeEvents, runA11yAudit, trackAction } from "performance-engine";
+import { session } from "./perf";
+
+session.subscribe((snapshot) => console.log(snapshot.summary.score)); // after each analysis tick
+const { inp, attribution } = session.getWebVitals();                  // INP + the trace that caused it
+trackAction("Open invoice", () => router.push("/invoices/42"));       // name non-DOM work as a trace
+const insights = analyzeEvents(session.getEvents());                  // pure: also works on exported events
+const report = runA11yAudit(document);                                // accessibility findings with WCAG ids
+```
+
+In production, `initPerfEngine({ sampleRate: 0.1 })` runs the engine on 10 % of page loads (the
+others install nothing), and `subscribe()` / `getWebVitals()` let you forward results to your own
+backend.
+
+## Screenshots
+
+| Overview: health score, Web Vitals, budgets | Traces: one waterfall per interaction |
+|---|---|
+| ![Overview](./docs/images/panel-overview.png) | ![Traces](./docs/images/panel-trace.png) |
+| **Timeline: interactions, main thread, network and renders** | **Accessibility: WCAG 2.2 audit with fixes** |
+| ![Timeline, dark theme](./docs/images/panel-timeline-dark.png) | ![Accessibility](./docs/images/panel-accessibility.png) |
 
 ## Why
 
@@ -84,72 +167,7 @@ enable. When no engine is present, the panel builds what it can from DevTools AP
 Animation Frames, Event Timing, Web Vitals) and runs the same analyzer itself. More in
 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
-## Quick start
-
-### 1. In your app (best fidelity, custom rules and budgets)
-
-```sh
-npm install performance-engine
-```
-
-```ts
-// src/perf.ts: import this FIRST in your entry file, before react-dom loads
-import { instrumentReact, initPerfEngine } from "performance-engine";
-
-instrumentReact(); // hooks React commits. Must run before react-dom is evaluated
-export const session = initPerfEngine({
-  budgets: { interactionLatencyMs: 200 },
-  onInsights: (insights) => console.table(insights.map((i) => ({ severity: i.severity, issue: i.issueType, message: i.message }))),
-});
-```
-
-```ts
-// src/main.tsx
-import "./perf";
-import { createRoot } from "react-dom/client";
-// ...
-```
-
-Then install the extension (below) and open DevTools → **Perf Intelligence**. The toolbar shows
-**App engine**. Without React, skip `instrumentReact()`; network, interaction and main-thread analysis
-work for any framework. Everything is a no-op during SSR. The engine starts its DevTools bridge
-automatically. Apart from a one-time HELLO, it sends nothing until a panel is open.
-
-You can also use the results in code or CI:
-
-```ts
-import { analyzeEvents, runA11yAudit, trackAction } from "performance-engine";
-import { session } from "./perf";
-
-session.subscribe((snapshot) => console.log(snapshot.summary.score)); // after each analysis tick
-const { inp, attribution } = session.getWebVitals();                  // INP + the trace that caused it
-trackAction("Open invoice", () => router.push("/invoices/42"));       // name non-DOM work as a trace
-const insights = analyzeEvents(session.getEvents());                  // pure: also works on exported events
-const report = runA11yAudit(document);                                // accessibility findings with WCAG ids
-```
-
-In production, `initPerfEngine({ sampleRate: 0.1 })` runs the engine on 10 % of page loads (the
-others install nothing), and `subscribe()` / `getWebVitals()` let you forward results to your own
-backend.
-
-### 2. With the extension only (any site, no code changes)
-
-1. Install the extension. Until it is listed in the Chrome Web Store, download the zip from a
-   [GitHub release](https://github.com/ezhillragesh/performance-engine/releases) and unzip it, or
-   clone this repository. Then open `chrome://extensions`, turn on **Developer mode**, click
-   **Load unpacked**, and select the folder (`extension/` in a clone). The full user guide is
-   [docs/EXTENSION.md](./docs/EXTENSION.md), and what the extension reads and stores is in
-   [docs/PRIVACY.md](./docs/PRIVACY.md).
-2. Open any site, then DevTools → **Perf Intelligence**. It starts in **DevTools only** mode: Web
-   Vitals, network, interactions, long tasks, insights and the accessibility audit.
-3. For traces, React renders and components, click **Enable on this site** in the panel or the
-   toolbar popup. Chrome asks for access to that one origin, and the page reloads with the injected
-   engine. You can disable it, or remove the site's access, at any time from the panel, the popup or
-   Chrome.
-
-If the page also bundles `performance-engine`, the app engine takes over and only one engine reports.
-
-### 3. As a contributor (demo + extension from source)
+## Run the demo and the extension from source
 
 ```sh
 git clone https://github.com/ezhillragesh/performance-engine.git
@@ -210,7 +228,7 @@ The per-package commands are listed in [CONTRIBUTING.md](./CONTRIBUTING.md#gates
 
 ## Project status
 
-The current version is 0.4.0. The engine, the extension and the demo are feature-complete for their
+The current version is 0.4.1. The engine, the extension and the demo are feature-complete for their
 current scope and covered by automated tests. Until 1.0, minor versions may change the public API and
 the protocol, and the [changelog](./CHANGELOG.md) notes any migration. Limitations: Chrome only, render
 tracking is React-specific (other frameworks can call `trackRender()`), and render durations are real

@@ -927,6 +927,7 @@ th.sorted { color: var(--text); }
 .wf-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--hairline); }
 .wf-bar { position: absolute; top: 6px; height: 10px; border-radius: 3px; background: var(--gray); }
 .wf-dur { position: absolute; top: 4px; white-space: nowrap; color: var(--text-2); }
+.wf-dur-over { top: 3px; padding: 0 4px; border-radius: 3px; background: var(--bg-2); }
 .kind-dot { flex: none; width: 7px; height: 7px; border-radius: 2px; background: var(--gray); }
 .kind-interaction.wf-bar, .kind-dot.kind-interaction { background: var(--purple); }
 .kind-longtask.wf-bar, .kind-dot.kind-longtask { background: var(--orange); }

@@ -29,6 +29,7 @@ cd demo && npm run lint          # eslint; must stay clean
 cd demo && npm run build         # tsc -b && vite build; gate for cross-package TS (delete demo/dist after)
 cd demo && npm run dev           # dev server + mock api/* (demo/mock/api.ts via Vite middleware; production build uses a Service Worker, mock/sw.ts)
 cd demo && npm run e2e           # Playwright (once: npm run e2e:install): every scenario + Fixed version, dev AND production build; own servers on 5175/5176; CI runs it
+#   E2E_CPU_THROTTLE=3 npm run e2e reproduces a slow CI runner. "Creates nothing" checks start after the page settles and tolerate machine-timed rules (long-task, interaction-render-latency, slow-interaction) at low/medium only
 # extension classic scripts: node --check background.js contentScript.js devtools/devtools.js
 # extension panel ES modules:   node --input-type=module --check < devtools/panel/<file>.js
 #   (plain `node --check` silently passes broken ES modules on Node 24)
@@ -83,6 +84,7 @@ trackers (ui / network / render / longtask+LoAF / event-timing / actions)
 - Deliberate performance problems live ONLY in `demo/src/scenarios/` (marked INTENTIONAL); each Scenario Lab card targets one issueType and has a "Fixed version" that must NOT produce it; the Healthy control must produce zero insights. Exception: the "Accessibility issues" card (`catalog.ts` `detect: "a11y"`) expects no perf insight; its badge lazily imports `scenarios/a11yAudit.ts`, which runs all three engines on the card element (detached; engines loaded as lazy `?raw` chunks) and merges them into the unified rules. The Fixed version must have zero errors and warnings ("needs review" items are listed, not counted). Keep the engines out of the main bundle. The Workspace tab is the "reasonably performant" control surface — don't add jank there.
 - `EngineStatus` is excluded from `instrumentReact` and must not select values its own renders feed (feedback loop).
 - Mock API: one deterministic handler (`mock/api.ts`), two transports — Vite middleware in dev (`server/mockApi.ts`), Service Worker `mock-api-sw.js` (from `mock/sw.ts`, registered by `src/lib/api.ts` before first render) in the build; requests stay real fetches. Production build = React profiling build + esbuild keepNames (`DEMO_REACT_PROFILING=0` for plain production; `DEMO_BASE` for sub-path hosting).
+- Live demo: `.github/workflows/pages.yml` deploys `demo/dist` (built with `DEMO_BASE` = the Pages base path) to https://ezhillragesh.github.io/performance-engine/ on pushes to `main` touching `core/` or `demo/`.
 - New Scenario Lab card: register in `catalog.ts` + `ScenarioLab.tsx` AND in `CASES` in `e2e/scenarios.spec.ts`. The demo chrome must stay accessible (zero audit errors, both themes). Non-user updates run detached; navigation uses `trackAction('Open …', { newTrace: true })`.
 - Lint: react-hooks v7 strict (no sync setState in effects, no refs during render, exact deps); react-refresh only-export-components; `noUnusedLocals`/`noUnusedParameters` fail the build.
 

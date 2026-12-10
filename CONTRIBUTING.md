@@ -243,11 +243,17 @@ One version number covers the npm package and the extension.
 6. **npm and GitHub release**: pushing the tag runs [`.github/workflows/release.yml`](./.github/workflows/release.yml).
    It re-runs every gate, checks that the tag matches both versions and that a dated changelog section
    exists, publishes `performance-engine` with provenance, and creates a GitHub release with the
-   extension zip. Running the workflow manually (Actions → Release → Run workflow) performs every check
+   extension zip. A version that is already on npm (for example one published by hand) is not published
+   again; the tag still gets its GitHub release. Running the workflow manually (Actions → Release → Run workflow) performs every check
    and an `npm publish --dry-run` only.
 7. **Chrome Web Store**: `npm run package:extension` (`node scripts/package-extension.mjs`, output in
    `dist-extension/`), or take the zip from the GitHub release, then upload it in the Chrome Web Store
    developer dashboard. Store submission is manual.
+
+**Live demo**: [`.github/workflows/pages.yml`](./.github/workflows/pages.yml) deploys the demo to
+<https://ezhillragesh.github.io/performance-engine/> on every push to `main` that touches `core/` or
+`demo/` (or manually: Actions → Pages → Run workflow). One-time setup: Settings → Pages → Build and
+deployment → Source: **GitHub Actions**.
 
 **One-time setup for the release workflow**
 
