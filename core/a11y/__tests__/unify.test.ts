@@ -58,7 +58,8 @@ describe("mergeA11yReports", () => {
     const alone = mergeA11yReports([inspect]);
     const all = mergeA11yReports([inspect, ...others]);
     expect(ruleOf(alone, "color-contrast")).toBeUndefined();
-    expect(ruleOf(all, "color-contrast", "body > main > p:nth-of-type(1)")?.kind).toBe("review"); // jsdom has no layout -> review
+    // #aaa on #fff (2.3:1) fails. jsdom 31+ lets the engines prove it (error); older jsdom only flags it for review.
+    expect(["error", "review"]).toContain(ruleOf(all, "color-contrast", "body > main > p:nth-of-type(1)")?.kind);
     expect(all.findings.length).toBeGreaterThan(alone.findings.length);
     expect(all.rulesChecked!.length).toBeGreaterThan(alone.rulesChecked!.length);
   });
@@ -136,7 +137,7 @@ describe("coverage views", () => {
     expect(cov).toHaveLength(55); // WCAG 2.2 A + AA
     const by = Object.fromEntries(cov.map((c) => [c.num, c]));
     expect(by["1.1.1"].status).toBe("failing");
-    expect(by["1.4.3"].status).toBe("review");
+    expect(["failing", "review"]).toContain(by["1.4.3"].status); // contrast: proven in jsdom 31+, review before
     expect(by["2.4.2"].status).toBe("passed"); // the page has a title and it was checked
     expect(by["3.3.8"].status).toBe("untested"); // no automated check exists
     expect(criteriaCoverage(m, { version: "2.0", level: "A" })).toHaveLength(25);
