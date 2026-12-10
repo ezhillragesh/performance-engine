@@ -42,7 +42,43 @@ Results come back through callbacks and getters in your code, or show up in the 
 
 ![The Perf Intelligence DevTools panel showing a "Network blocking render" insight with its cause, fix, confidence and evidence](https://raw.githubusercontent.com/ezhillragesh/performance-engine/main/docs/images/panel-insight.png)
 
-**Contents:** [Install](#install) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Insights](#insights) · [Budgets](#budgets) · [Core Web Vitals](#core-web-vitals) · [Custom rules](#custom-rules) · [Accessibility audit](#accessibility-audit) · [DevTools extension](#devtools-extension) · [Browser support and overhead](#browser-support-and-overhead)
+## Use it in 3 steps
+
+**1. Install**
+
+```sh
+npm install performance-engine
+```
+
+**2. Start it before your app renders.** Create `src/perf.ts` and import it as the very first line of
+your entry file (`main.tsx` / `index.js`). Not using React? Leave out `instrumentReact()`.
+
+```ts
+// src/perf.ts
+import { initPerfEngine, instrumentReact } from "performance-engine";
+
+instrumentReact(); // React only: must run before react-dom loads
+initPerfEngine({
+  onInsights: (insights) => console.table(insights.map((i) => [i.severity, i.message])),
+});
+```
+
+```ts
+// src/main.tsx
+import "./perf"; // first line
+```
+
+**3. Use your app and read the results.** Click around. Within a couple of seconds each problem shows
+up in the console as one row, for example `high | GET /api/invoices took 900ms; 6 render(s) waited
+for its response`. For the full picture (traces, timeline, components, Web Vitals) install the free
+[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine#install-the-extension-any-site-no-code-changes)
+and open DevTools, then the **Perf Intelligence** tab. It connects to the engine automatically.
+
+That's all the setup. Everything below is optional: budgets, Web Vitals in code, custom rules,
+production sampling and the accessibility audit. Want to see it first? Open the
+[live demo](https://ezhillragesh.github.io/performance-engine/), which uses this package.
+
+**Contents:** [Install](#install) · [Quick start (details)](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Insights](#insights) · [Budgets](#budgets) · [Core Web Vitals](#core-web-vitals) · [Custom rules](#custom-rules) · [Accessibility audit](#accessibility-audit) · [DevTools extension](#devtools-extension) · [Browser support and overhead](#browser-support-and-overhead)
 
 ## Install
 
@@ -53,6 +89,8 @@ npm install performance-engine
 Requires an ESM-aware bundler or Node 18+ (`import`, not `require`).
 
 ## Quick start
+
+The 3 steps above, with the details.
 
 ### React
 

@@ -1,7 +1,7 @@
 {
   "name": "performance-engine",
   "version": "0.4.1",
-  "description": "In-browser frontend performance intelligence: causal interaction traces, React render instrumentation, evidence-based insights, Core Web Vitals, budgets and an accessibility audit. Zero dependencies.",
+  "description": "Find out why your web app feels slow. Links each click to the requests, React renders and long tasks it caused, and explains the problem with evidence and a fix. Web Vitals, budgets, a11y audit. Zero dependencies.",
   "keywords": [
     "performance",
     "web-performance",
