@@ -6,6 +6,12 @@ Wire format and internals: [PROTOCOL.md](./PROTOCOL.md). What the extension read
 
 ## Install
 
+**From a release (no clone needed):**
+
+1. Download `perf-intelligence-devtools-<version>.zip` from the [latest release](https://github.com/ezhillragesh/performance-engine/releases/latest) and unzip it.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
+3. Continue with step 3 below.
+
 **From source (unpacked):**
 
 1. Clone the repository. The extension has no build step: `extension/vendor/*` (the engine and audit bundles) is checked in.

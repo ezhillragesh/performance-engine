@@ -30,20 +30,21 @@ It comes in two parts that work alone or together:
 
 ### Install the extension (any site, no code changes)
 
-1. Install the extension. Until it is listed in the Chrome Web Store, download the zip from a
-   [GitHub release](https://github.com/ezhillragesh/performance-engine/releases) and unzip it, or
-   clone this repository. Then open `chrome://extensions`, turn on **Developer mode**, click
-   **Load unpacked**, and select the folder (`extension/` in a clone). The full user guide is
-   [docs/EXTENSION.md](./docs/EXTENSION.md), and what the extension reads and stores is in
-   [docs/PRIVACY.md](./docs/PRIVACY.md).
-2. Open any site, then DevTools → **Perf Intelligence**. It starts in **DevTools only** mode: Web
+1. Download `perf-intelligence-devtools-<version>.zip` from the
+   [latest release](https://github.com/ezhillragesh/performance-engine/releases/latest) and unzip it.
+   (A Chrome Web Store listing is on its way.)
+2. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick
+   the unzipped folder.
+3. Open any site, then DevTools → **Perf Intelligence**. It starts in **DevTools only** mode: Web
    Vitals, network, interactions, long tasks, insights and the accessibility audit.
-3. For traces, React renders and components, click **Enable on this site** in the panel or the
+4. For traces, React renders and components, click **Enable on this site** in the panel or the
    toolbar popup. Chrome asks for access to that one origin, and the page reloads with the injected
    engine. You can disable it, or remove the site's access, at any time from the panel, the popup or
    Chrome.
 
-If the page also bundles `performance-engine`, the app engine takes over and only one engine reports.
+The full user guide is [docs/EXTENSION.md](./docs/EXTENSION.md), and what the extension reads and
+stores is in [docs/PRIVACY.md](./docs/PRIVACY.md). If the page also bundles `performance-engine`, the
+app engine takes over and only one engine reports.
 
 ### Add the npm package to your app (full fidelity, custom rules and budgets)
 
