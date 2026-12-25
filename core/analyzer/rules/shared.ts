@@ -3,7 +3,7 @@
  * magnitude-derived severity, stable ids.
  */
 
-import type { RenderEvent } from "../../types/events.js";
+import type { RenderEvent, UIEvent } from "../../types/events.js";
 import type {
   Evidence,
   ImpactEstimate,
@@ -88,6 +88,16 @@ export function roundMs(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+/** Milliseconds in a message: whole numbers, `278 ms`. */
+export function ms(value: number): string {
+  return `${Math.round(value)} ms`;
+}
+
+/** `1 render`, `6 renders`. */
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export interface InsightDraft {
   issueType: IssueType;
   category: InsightCategory;
@@ -156,7 +166,11 @@ export function traceEvidence(trace: InteractionTrace, eventIds: string[]): Evid
 }
 
 export function traceTriggerText(trace: InteractionTrace): string {
-  const t = trace.committedTrigger;
+  return eventText(trace.committedTrigger);
+}
+
+/** `click on "Save" (button#save)`. */
+export function eventText(t: UIEvent): string {
   if (t.eventType === "action") return `action "${t.target}"`;
   return `${t.eventType} on ${t.label ? `"${t.label}" (${t.target})` : t.target}`;
 }

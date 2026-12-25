@@ -9,12 +9,15 @@ import type { AnalysisContext, InteractionTrace } from "../context.js";
 import { buildCommits, collapseRendersPerCommit, instanceKey } from "../context.js";
 import { renderCost } from "../interactions.js";
 import { percentile } from "../stats.js";
+import { TYPING_RUN_GAP_MS } from "../../trace/traceContext.js";
 import {
   affectedComponents,
   cascadeRoot,
   confidenceFromEvidence,
   createInsight,
   ids,
+  ms,
+  plural,
   maxBurst,
   maxSeverity,
   renderTime,
@@ -131,7 +134,7 @@ export const interactionRenderBurstRule: AnalysisRule = {
       const evidence: Evidence[] = [
         {
           kind: "measurement",
-          label: `Renders within ${BURST_WINDOW_MS}ms`,
+          label: `Renders within ${BURST_WINDOW_MS} ms`,
           value: burst.count,
           unit: "count",
           threshold: BURST_MIN_RENDERS,
@@ -153,7 +156,7 @@ export const interactionRenderBurstRule: AnalysisRule = {
       if (affected.length > 0) {
         evidence.push({
           kind: "correlation",
-          label: `Cascade from ${root} into ${affected.length} other component(s)`,
+          label: `Cascade from ${root} into ${plural(affected.length, "other component")}`,
           value: affected.length,
           unit: "count",
           weight: 0.15,
@@ -164,8 +167,8 @@ export const interactionRenderBurstRule: AnalysisRule = {
       const severity = renderCountSeverity(countSeverity, totalMs, known, 1);
       const cause =
         affected.length > 0
-          ? `State update in ${root} propagated to ${affected.length} component(s) (${affected.slice(0, 3).join(", ")}).`
-          : `State updates in ${root} triggered ${burst.count} renders in ${spanMs}ms.`;
+          ? `State update in ${root} propagated to ${plural(affected.length, "component")} (${affected.slice(0, 3).join(", ")}).`
+          : `State updates in ${root} triggered ${burst.count} renders in ${ms(spanMs)}.`;
 
       out.push(withRenderCost(
         createInsight({
@@ -174,7 +177,7 @@ export const interactionRenderBurstRule: AnalysisRule = {
           severity,
           source: root,
           anchor: trace.trigger.eventId,
-          message: `${traceTriggerText(trace)} triggered ${burst.count} renders${spanMs >= 1 ? ` within ${Math.round(spanMs)}ms` : " at once"}.`,
+          message: `${traceTriggerText(trace)} triggered ${burst.count} renders${spanMs >= 1 ? ` within ${ms(spanMs)}` : " at once"}.`,
           cause,
           possibleFix: `Move state closer to where it is used, memoize children of ${root} (React.memo/useMemo), or batch the updates.`,
           evidence,
@@ -221,12 +224,12 @@ export function isTextEntryTrace(trace: InteractionTrace): boolean {
   return trace.uiEvents.some((u) => INPUT_TRIGGERS.has(u.eventType) && /^(input|textarea)(?![\w-])/.test(u.target));
 }
 
-/** Keystrokes in one field further apart than this belong to separate typing runs. */
-const TYPING_RUN_GAP_MS = 2000;
 /** Trigger ids kept as evidence for one typing run. */
 const MAX_LINKED_KEYSTROKES = 200;
 
 interface Keystroke {
+  /** The run it was captured in (absent on events of older engines). */
+  typingRun: string | undefined;
   trace: InteractionTrace;
   renders: RenderEvent[];
   root: string;
@@ -243,7 +246,8 @@ function keystrokeOf(trace: InteractionTrace): Keystroke | null {
     (r) => isRerender(r) && r.timestamp >= trigger.timestamp && r.timestamp - trigger.timestamp <= KEYSTROKE_WINDOW_MS,
   );
   if (renders.length < KEYSTROKE_MIN_RENDERS) return null;
-  return { trace, renders, root: cascadeRoot(renders), ...renderTime(renders) };
+  const typingRun = trace.uiEvents.find((u) => u.typingRun !== undefined)?.typingRun;
+  return { typingRun, trace, renders, root: cascadeRoot(renders), ...renderTime(renders) };
 }
 
 /** Consecutive keystrokes in one field that re-render from the same component. */
@@ -253,10 +257,11 @@ function typingRuns(context: AnalysisContext): Keystroke[][] {
   for (const trace of context.traces) {
     const key = keystrokeOf(trace);
     if (!key) continue;
-    const field = `${trace.committedTrigger.target}\u0000${key.root}`;
+    const { target, label } = trace.committedTrigger;
+    const field = [key.typingRun ?? `${target}\u0000${label ?? ""}`, key.root].join("\u0000");
     const run = open.get(field);
     const last = run?.[run.length - 1];
-    if (run && last && trace.startTime - last.trace.startTime <= TYPING_RUN_GAP_MS) {
+    if (run && last && (key.typingRun !== undefined || trace.startTime - last.trace.startTime <= TYPING_RUN_GAP_MS)) {
       run.push(key);
       continue;
     }
@@ -284,13 +289,15 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
         if (k.totalMs > worst.totalMs || (k.totalMs === worst.totalMs && k.renders.length > worst.renders.length)) worst = k;
       }
       const { root, renders, trace } = worst;
+      // Not the first keystroke itself: the store may have dropped it.
+      const runId = first.typingRun ?? first.trace.trigger.eventId;
       const trigger = trace.committedTrigger;
       const affected = affectedComponents(renders, root);
       const field = trigger.label ? `"${trigger.label}" (${trigger.target})` : trigger.target;
       const evidence: Evidence[] = [
         {
           kind: "measurement",
-          label: `Renders within ${KEYSTROKE_WINDOW_MS}ms of the keystroke`,
+          label: `Renders within ${KEYSTROKE_WINDOW_MS} ms of the keystroke`,
           value: renders.length,
           unit: "count",
           threshold: KEYSTROKE_MIN_RENDERS,
@@ -327,12 +334,12 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
           category: "rendering",
           severity: renderCountSeverity(countSeverity, worst.totalMs, known, 2),
           source: root,
-          anchor: first.trace.trigger.eventId,
+          anchor: runId,
           message:
             run.length > 1
               ? `Typing in ${field}: ${run.length} keystrokes re-rendered from ${root}, up to ${renders.length} renders each.`
               : `One keystroke in ${field} triggered ${renders.length} renders.`,
-          cause: `Each keystroke updates state in ${root}, re-rendering ${Math.max(1, affected.length)} other component(s).`,
+          cause: `Each keystroke updates state in ${root}, re-rendering ${affected.length > 0 ? plural(affected.length, "other component") : "it every time"}.`,
           possibleFix: `Keep the input state local to the field, debounce derived work (useDeferredValue/useTransition), and memoize expensive children of ${root}.`,
           evidence,
           // What the user feels is one keystroke; the run's total is the render cost.
@@ -348,6 +355,7 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
             timeWindowStart: first.trace.startTime,
             timeWindowEnd: windowEnd,
             keystrokeCount: run.length,
+            typingRun: runId,
             traceIds: run.map((k) => k.trace.traceId),
           },
         }),
@@ -466,9 +474,9 @@ function thrashInsight(context: AnalysisContext, cluster: RenderEvent[]): Insigh
       : severityFromRatio(cluster.length, THRASH_MIN_COMMITS),
     source: name,
     anchor: first.eventId,
-    message: `${name} rendered ${cluster.length} times in ${Math.round(spanMs)}ms (~${Math.round(avgGap)}ms apart).`,
+    message: `${name} rendered ${cluster.length} times in ${ms(spanMs)} (about ${ms(avgGap)} apart).`,
     cause: paced
-      ? `State in ${name} is set again about every ${Math.round(avgGap)}ms. Either effects keep changing each other's state through a timer, or this is an intended animation or progress update; the timing alone cannot tell which.`
+      ? `State in ${name} is set again about every ${ms(avgGap)}. Either effects keep changing each other's state through a timer, or this is an intended animation or progress update; the timing alone cannot tell which.`
       : `State in ${name} is set repeatedly in quick succession — typically effects that update state they depend on, or competing setState calls.`,
     possibleFix: paced
       ? `If effects in ${name} write state they depend on, derive the value instead. If it is an animation, use CSS or a ref, or update less often.`
@@ -586,7 +594,7 @@ export const wastedRenderRule: AnalysisRule = {
             severity: wastedSeverity(count, totalMs, known),
             source: name,
             anchor: scope.anchor,
-            message: `${name} re-rendered ${count} time(s) without any prop, state or context change (${Math.round(pct)}% of its updates).`,
+            message: `${name} re-rendered ${plural(count, "time")} without any prop, state or context change (${Math.round(pct)}% of its updates).`,
             cause: `${name} re-renders only because its parent rendered; its inputs were identical.`,
             possibleFix: `Wrap ${name} in React.memo and keep the props it receives referentially stable (useMemo/useCallback), or move the parent's changing state below it.`,
             evidence,
@@ -668,7 +676,7 @@ export const slowComponentRule: AnalysisRule = {
           severity: maxSeverity(severityFromRatio(p95, budget), severityFromRatio(maxCost, budget * 2)),
           source: name,
           anchor: "aggregate",
-          message: `${name} exceeded the ${budget}ms render budget ${entry.over.length} time(s) (max ${roundMs(maxCost)}ms, p95 ${roundMs(p95)}ms).`,
+          message: `${name} exceeded the ${budget} ms render budget ${plural(entry.over.length, "time")} (max ${ms(maxCost)}, p95 ${ms(p95)}).`,
           cause: `${name} does expensive work while rendering (large lists, heavy computation or deep subtrees).`,
           possibleFix: `Memoize expensive computations in ${name} (useMemo), virtualize long lists, or split it so less re-renders per update.`,
           evidence,

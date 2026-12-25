@@ -6,7 +6,7 @@
 import type { BudgetKey, Evidence, Insight, IssueType } from "../../types/insights.js";
 import type { AnalysisContext } from "../context.js";
 import { DEFAULT_BUDGETS, evaluateBudgets } from "../budgets.js";
-import { createInsight, severityFromRatio, type AnalysisRule, type RuleOptions } from "./shared.js";
+import { createInsight, ms, plural, severityFromRatio, type AnalysisRule, type RuleOptions } from "./shared.js";
 
 const COVERED_BY: Record<BudgetKey, readonly IssueType[]> = {
   interactionLatencyMs: ["slow-interaction", "interaction-render-latency"],
@@ -28,7 +28,7 @@ const FIXES: Record<BudgetKey, string> = {
 };
 
 function withUnit(value: number, unit: "ms" | "count" | "%"): string {
-  return unit === "count" ? String(value) : `${value}${unit}`;
+  return unit === "count" ? String(value) : unit === "ms" ? ms(value) : `${value}${unit}`;
 }
 
 export const budgetExceededRule: AnalysisRule = {
@@ -68,7 +68,7 @@ export const budgetExceededRule: AnalysisRule = {
           source: result.key,
           anchor: "budget",
           message: `${result.label} is ${withUnit(result.actual, result.unit)} (budget ${withUnit(result.limit, result.unit)}).`,
-          cause: `${result.violations} of ${result.samples} sample(s) exceeded the ${result.key} budget.`,
+          cause: `${result.violations} of ${plural(result.samples, "sample")} exceeded the ${result.key} budget.`,
           possibleFix: FIXES[result.key],
           evidence,
           delayMs: isMs ? result.actual - result.limit : 0,

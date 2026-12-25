@@ -11,7 +11,9 @@ import { describeScript } from "../scripts.js";
 import {
   cascadeRoot,
   createInsight,
+  eventText,
   ids,
+  ms,
   renderTime,
   roundMs,
   scaledWeight,
@@ -62,7 +64,7 @@ function scriptSummary(tasks: readonly LongTaskEvent[], trace: InteractionTrace 
       if (!best || s.duration > best.script.duration) best = { script: s, task: t };
     }
   }
-  return best ? `${describeScript(best.script, best.task, trace)}, ${Math.round(best.script.duration)}ms` : undefined;
+  return best ? `${describeScript(best.script, best.task, trace)}, ${ms(best.script.duration)}` : undefined;
 }
 
 // ── Rule 3: interaction -> first render latency ─────────────────────
@@ -82,7 +84,7 @@ export const interactionRenderLatencyRule: AnalysisRule = {
       let blocking: NetworkEvent | undefined;
       let blockingMs = 0;
       for (const req of trace.networkRequests) {
-        const wait = requestWait(trace, req);
+        const wait = requestWait(req);
         if (req.timestamp < trace.startTime - 1 || wait.end > commit.timestamp) continue;
         if (wait.ms < Math.max(RENDER_LATENCY_MIN_MS, delay * BLOCKING_SHARE)) continue;
         if (!blocking || wait.ms > blockingMs) {
@@ -136,10 +138,10 @@ export const interactionRenderLatencyRule: AnalysisRule = {
       let cause: string;
       let fix: string;
       if (blocking) {
-        cause = `The UI waited for ${blocking.url} (${Math.round(blockingMs)}ms) before ${root} could render.`;
+        cause = `The UI waited for ${blocking.url} (${ms(blockingMs)}) before ${root} could render.`;
         fix = `Render optimistic/pending UI immediately, prefetch or cache ${blocking.url}, or move the request off the critical path.`;
       } else if (blockedMs > 0) {
-        cause = `The main thread was blocked for ${Math.round(blockedMs)}ms by long tasks${script ? ` (${script})` : ""} before ${root} rendered.`;
+        cause = `The main thread was blocked for ${ms(blockedMs)} by long tasks${script ? ` (${script})` : ""} before ${root} rendered.`;
         fix = "Break up long tasks (yield with scheduler.yield()/setTimeout), defer non-critical work, or move computation to a worker.";
       } else if (!explained) {
         cause = `No request and no long task accounts for the delay before ${root} rendered. The update was probably scheduled later (a timer, an animation frame or other async work); in a browser that does not report long tasks, the handler itself may be slow.`;
@@ -155,7 +157,7 @@ export const interactionRenderLatencyRule: AnalysisRule = {
           severity: severityFromLatency(delay),
           source: trace.committedTrigger.target,
           anchor: trace.trigger.eventId,
-          message: `First render after ${traceTriggerText(trace)} took ${Math.round(delay)}ms.`,
+          message: `First render after ${traceTriggerText(trace)} took ${ms(delay)}.`,
           cause,
           possibleFix: fix,
           evidence,
@@ -181,6 +183,19 @@ export const interactionRenderLatencyRule: AnalysisRule = {
 
 // ── slow interaction (Event Timing) ──────────────────────────────────
 
+const PRESS_EVENTS: ReadonlySet<string> = new Set(["pointerdown", "pointerup", "mousedown", "mouseup", "click"]);
+
+/**
+ * The interaction as the user knows it. The browser reports a click under the
+ * slowest of its events, often `pointerup`; the evidence keeps that name.
+ */
+function interactionText(timing: InteractionEvent, trace: InteractionTrace | undefined): string {
+  const press = PRESS_EVENTS.has(timing.name);
+  const event = trace?.uiEvents.find((u) => u.eventType === (press ? "click" : timing.name));
+  const text = event ? eventText(event) : `${press && timing.name !== "click" ? "press" : timing.name} on ${timing.target}`;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 type Phase = "input delay" | "processing" | "presentation";
 
 function dominantPhase(t: InteractionEvent): Phase {
@@ -203,7 +218,7 @@ export const slowInteractionRule: AnalysisRule = {
       const evidence: Evidence[] = [
         {
           kind: "measurement",
-          label: "Interaction latency (Event Timing)",
+          label: `Interaction latency (Event Timing, ${timing.name})`,
           value: roundMs(timing.duration),
           unit: "ms",
           threshold: budget,
@@ -243,13 +258,13 @@ export const slowInteractionRule: AnalysisRule = {
       let cause: string;
       let fix: string;
       if (phase === "input delay") {
-        cause = `The main thread was busy for ${Math.round(timing.inputDelay)}ms before handlers could run${script ? ` (${script})` : ""}.`;
+        cause = `The main thread was busy for ${ms(timing.inputDelay)} before handlers could run${script ? ` (${script})` : ""}.`;
         fix = "Break up long tasks running around user input (yield to the main thread) and defer non-critical work.";
       } else if (phase === "processing") {
-        cause = `Event handlers ran for ${Math.round(timing.processingMs)}ms${root ? `, re-rendering from ${root}` : ""}${script ? ` (${script})` : ""}.`;
+        cause = `Event handlers ran for ${ms(timing.processingMs)}${root ? `, re-rendering from ${root}` : ""}${script ? ` (${script})` : ""}.`;
         fix = `Do less work synchronously in the handler: wrap non-urgent updates in startTransition, debounce, or memoize expensive renders${root ? ` in ${root}` : ""}.`;
       } else {
-        cause = `Rendering, style and layout after the handlers took ${Math.round(timing.presentationDelay)}ms before the next frame was presented.`;
+        cause = `Rendering, style and layout after the handlers took ${ms(timing.presentationDelay)} before the next frame was presented.`;
         fix = "Reduce DOM size / layout work caused by the update, avoid layout thrashing, and virtualize large lists.";
       }
       const anchor = trace ? trace.trigger.eventId : timing.interactionId > 0 ? `i${timing.interactionId}` : timing.eventId;
@@ -260,11 +275,11 @@ export const slowInteractionRule: AnalysisRule = {
           severity: severityFromLatency(timing.duration),
           source: trace ? trace.committedTrigger.target : timing.target,
           anchor,
-          message: `${timing.name} on ${timing.target} took ${Math.round(timing.duration)}ms to present the next frame (budget ${budget}ms).`,
+          message: `${interactionText(timing, trace)} took ${ms(timing.duration)} to show a response (budget ${budget} ms).`,
           cause,
           possibleFix: fix,
           evidence,
-          delayMs: timing.duration - budget,
+          delayMs: timing.duration,
           traceId: trace?.traceId,
           metadata: {
             interactionType: timing.name,

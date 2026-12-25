@@ -12,8 +12,10 @@
 
 import type { RenderEvent } from "../types/events.js";
 import { pushEvents } from "../logger/store.js";
-import { captureTraceId } from "../trace/traceContext.js";
+import { captureTraceId, getActiveTraceId, isTriggerTaskRunning } from "../trace/traceContext.js";
+import { forgetRoots, settleCommit, type SettledUpdate } from "./laneTraces.js";
 import { generateEventId, getCurrentSessionId } from "../tracker/id.js";
+import { noteCommit } from "../tracker/bodyProgress.js";
 import { shouldRecordRenders, trackRender } from "../tracker/renderTracker.js";
 import { now } from "../tracker/time.js";
 import { isOwnerCopy } from "../runtime/engineGlobal.js";
@@ -284,6 +286,20 @@ export interface CommitWalkOptions {
 }
 
 /**
+ * The trace that caused this commit. Usually the live one. A commit that
+ * completes an update noted earlier (see laneTraces.ts) belongs to the trace
+ * that scheduled it:
+ * - a transition, when no trace is live any more;
+ * - an ordinary update, also while another interaction is live, e.g. a chunk
+ *   of a streamed answer that commits between two keystrokes. The exception is
+ *   the interaction's own task, in which React flushes both together.
+ */
+function traceOfCommit(settled: SettledUpdate | undefined): string | undefined {
+  if (settled?.ordinary && settled.traceId !== getActiveTraceId() && !isTriggerTaskRunning()) return settled.traceId;
+  return captureTraceId() ?? settled?.traceId;
+}
+
+/**
  * Walks a committed fiber tree and returns one RenderEvent per composite
  * fiber that rendered in this commit. Subtrees whose child pointer did not
  * change since the previous commit are skipped (they did not re-render),
@@ -292,6 +308,7 @@ export interface CommitWalkOptions {
 export function collectCommitRenders(root: FiberRootLike, options: CommitWalkOptions = {}): RenderEvent[] {
   const current = root.current;
   if (!current) return [];
+  const settled = settleCommit(root);
   const ignore = options.ignore ?? [];
   const maxDepth = options.maxDepth ?? 1000;
   const maxFibers = options.maxFibers ?? 50_000;
@@ -375,9 +392,10 @@ export function collectCommitRenders(root: FiberRootLike, options: CommitWalkOpt
   }
 
   if (out.length > 0) {
-    const traceId = captureTraceId();
+    const traceId = traceOfCommit(settled);
     if (traceId !== undefined) {
       for (const event of out) event.traceId = traceId;
+      noteCommit(traceId);
     }
   }
   return out;
@@ -635,10 +653,17 @@ let activeOptions: CommitWalkOptions = {};
 
 function handleCommit(root: FiberRootLike): void {
   commitSeen = true;
-  if (!shouldRecordRenders()) return;
   // Two core copies can both be chained on the hook (app bundle + injected
   // bundle): only the copy owning the registered session records.
-  if (!isOwnerCopy()) return;
+  if (!shouldRecordRenders() || !isOwnerCopy()) {
+    // Updates noted before or during a pause are done now: later commits must not inherit their trace.
+    try {
+      settleCommit(root);
+    } catch {
+      // never break the host app
+    }
+    return;
+  }
   try {
     const events = collectCommitRenders(root, activeOptions);
     if (events.length > 0) pushEvents(events);
@@ -756,6 +781,7 @@ export function instrumentReact(options: InstrumentReactOptions = {}): () => voi
       ownInstall = null;
     }
     installed = null;
+    forgetRoots();
   };
 }
 

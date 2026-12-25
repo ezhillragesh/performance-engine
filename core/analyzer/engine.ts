@@ -80,7 +80,7 @@ function windowOf(insight: Insight): { start: number; end: number } | null {
 }
 
 /**
- * Interval-union merge of insights with the same issueType + source.
+ * Interval-union merge of insights with the same issueType + source (+ typing run).
  * Sorted by window start, so the result does not depend on rule order.
  * The merged insight keeps the *earliest* member's id (stable as windows
  * grow) and the strongest member's content; its window is the union.
@@ -94,7 +94,7 @@ export function mergeOverlappingInsights(insights: readonly Insight[]): Insight[
       passthrough.push(insight);
       continue;
     }
-    const key = `${insight.issueType}\u0000${insight.source}`;
+    const key = `${insight.issueType}\u0000${insight.source}\u0000${insight.metadata?.typingRun ?? ""}`;
     const list = groups.get(key);
     const item = { insight, start: w.start, end: w.end };
     if (list) list.push(item);

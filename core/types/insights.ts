@@ -54,6 +54,8 @@ export interface InsightMetadata {
   traceId?: string;
   /** Every trace the insight covers, when it groups several (a typing run). */
   traceIds?: string[];
+  /** Identity of the typing run; insights of different runs are never merged. */
+  typingRun?: string;
   /** Arbitrary extra data a rule may attach. */
   [key: string]: unknown;
 }
@@ -90,7 +92,7 @@ export interface PerformanceBudgets {
   longTaskMs: number;
   /** Max single component render, ms. Default 16. */
   componentRenderMs: number;
-  /** Max renders caused by one interaction. Default 25. */
+  /** Max re-renders caused by one interaction within a second; first mounts are not counted. Default 25. */
   rendersPerInteraction: number;
   /** Max network request duration, ms. Default 1000. */
   networkRequestMs: number;

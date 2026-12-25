@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { analyzeEvents } from "../analyzer/engine.js";
 import type { TrackedEvent } from "../types/events.js";
 import type { Insight, IssueType, PerformanceBudgets } from "../types/insights.js";
-import { longTask, net, render, TraceBuilder, ui } from "./fixtures.js";
+import { interaction, longTask, net, render, TraceBuilder, ui } from "./fixtures.js";
 
 function run(events: TrackedEvent[], budgets?: Partial<PerformanceBudgets>): Insight[] {
   return analyzeEvents(events, budgets ? { budgets } : {});
@@ -238,6 +238,20 @@ describe("slow-interaction", () => {
     expect(insight!.evidence.map((e) => e.label)).toEqual(
       expect.arrayContaining(["Input delay", "Processing (event handlers)", "Presentation delay"]),
     );
+  });
+
+  it("names a pointerup of a click as the click, with its whole duration as the delay", () => {
+    const b = new TraceBuilder();
+    b.trigger("pointerdown", 0, { target: "a.nav-item" });
+    b.trigger("click", 80, { target: "a.nav-item" });
+    b.timing(80, 278, { name: "pointerup", target: "span", interactionId: 7 });
+    const [insight] = ofType(run(b.events), "slow-interaction");
+    expect(insight!.message).toBe("Click on a.nav-item took 278 ms to show a response (budget 200 ms).");
+    expect(insight!.impact.estimatedDelayMs).toBe(278);
+    expect(insight!.evidence[0]!.label).toBe("Interaction latency (Event Timing, pointerup)");
+    expect(insight!.metadata!.interactionType).toBe("pointerup");
+    const alone = ofType(run([interaction(0, 300, { name: "pointerup", target: "canvas", interactionId: 8 })]), "slow-interaction");
+    expect(alone[0]!.message).toMatch(/^Press on canvas took 300 ms/);
   });
 
   it("ignores interactions within budget", () => {

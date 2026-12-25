@@ -7,6 +7,7 @@ import type { AnalysisContext } from "./context.js";
 import { collapseRendersPerCommit, isActionTrace } from "./context.js";
 import { firstCommitAfterInput, groupInteractionTimings, inputStart, renderCost, requestWait, taskLengthMs } from "./interactions.js";
 import { max, percentile } from "./stats.js";
+import { maxBurst } from "./rules/shared.js";
 
 export const DEFAULT_BUDGETS: Readonly<PerformanceBudgets> = Object.freeze({
   interactionLatencyMs: 200,
@@ -46,6 +47,13 @@ export const BUDGET_KEYS: readonly BudgetKey[] = [
   "networkRequestMs",
   "wastedRenderPct",
 ];
+
+/**
+ * Re-renders of one interaction are counted within this window (its busiest
+ * second). An answer streamed for half a minute re-renders many times without
+ * any moment being expensive.
+ */
+export const RENDERS_WINDOW_MS = 1000;
 
 /** Minimum update renders before the wasted-render share is evaluated. */
 export const MIN_WASTED_SAMPLES = 20;
@@ -115,12 +123,12 @@ export function evaluateBudgets(
   }
   const rendersPerTrace: number[] = [];
   for (const trace of context.traces) {
-    if (trace.renders.length > 0) rendersPerTrace.push(collapseRendersPerCommit(trace.commits).length);
+    if (trace.renders.length === 0) continue;
+    // Mounting the UI an interaction opens is its intended effect, not a cascade.
+    const rerenders = collapseRendersPerCommit(trace.commits).filter((r) => r.phase !== "mount");
+    rendersPerTrace.push(maxBurst(rerenders, RENDERS_WINDOW_MS).count);
   }
-  const requests = context.network.map((n) => {
-    const trace = n.traceId !== undefined ? context.traceById.get(n.traceId) : undefined;
-    return trace ? requestWait(trace, n).ms : n.duration;
-  });
+  const requests = context.network.map((n) => requestWait(n).ms);
 
   let updates = 0;
   for (const r of context.renders) if (r.phase !== "mount") updates += 1;

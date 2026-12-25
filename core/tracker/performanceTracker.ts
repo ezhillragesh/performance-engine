@@ -13,6 +13,7 @@ import { pushEvent } from "../logger/store.js";
 import { findTraceActiveAt, findTraceByTriggerTime } from "../trace/traceContext.js";
 import { describeTarget } from "./dom.js";
 import { generateEventId, getCurrentSessionId } from "./id.js";
+import { cleanInvoker, cleanSourceUrl } from "./url.js";
 
 export interface PerformanceTrackingOptions {
   longTasks?: boolean;
@@ -83,21 +84,15 @@ export function isBetterInteractionEntry(candidate: { duration: number; processi
   return candidate.processing > current.processing;
 }
 
-function stripQuery(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  return url.split(/[?#]/)[0];
-}
-
 export function mapLoafScripts(scripts: readonly LoafScriptLike[] | undefined): LongTaskScript[] | undefined {
   if (!scripts || scripts.length === 0) return undefined;
   const mapped: LongTaskScript[] = [];
   for (const script of scripts) {
     const item: LongTaskScript = {
-      invoker: script.invoker || script.invokerType || "unknown",
+      invoker: cleanInvoker(script.invoker || script.invokerType || "unknown"),
       duration: round(script.duration ?? 0),
     };
-    const sourceURL = stripQuery(script.sourceURL);
-    if (sourceURL) item.sourceURL = sourceURL;
+    if (script.sourceURL) item.sourceURL = cleanSourceUrl(script.sourceURL);
     if (script.sourceFunctionName) item.sourceFunctionName = script.sourceFunctionName;
     mapped.push(item);
   }

@@ -58,6 +58,8 @@ export interface UIEvent extends BaseEvent {
    * Absent from older engines and manual events.
    */
   editable?: boolean;
+  /** Text entry only: id shared by the keystrokes typed into this field without a pause over 2s. */
+  typingRun?: string;
 }
 
 // ── Render Events ────────────────────────────────────────────────────
@@ -124,6 +126,11 @@ export interface NetworkEvent extends BaseEvent {
   endTime?: number;
   /** Monotonic time the response headers arrived (fetch only); the body may have streamed until `endTime`. */
   responseStart?: number;
+  /**
+   * True when the app read the body in chunks and rendered at least twice as
+   * they arrived (a streamed answer): the UI waited for the headers only.
+   */
+  progressive?: boolean;
   /** HTTP status code (0 if the request failed before receiving a response). */
   status: number;
   /** True when the request was served from browser cache. */

@@ -8,7 +8,7 @@
 
 import type { UIEvent, UIEventType } from "../types/events.js";
 import { pushEvent } from "../logger/store.js";
-import { onUserEvent } from "../trace/traceContext.js";
+import { onUserEvent, TYPING_RUN_GAP_MS } from "../trace/traceContext.js";
 import { describeLabel, describeTarget, isTextEntryTarget } from "./dom.js";
 import { generateEventId, getCurrentSessionId } from "./id.js";
 import { now } from "./time.js";
@@ -44,7 +44,26 @@ function plausibleDomTimestamp(ts: number, captureTime: number): number | undefi
   return ts;
 }
 
+/**
+ * Names the typing run a keystroke belongs to: the id of the run's first
+ * event. Decided here because that event may be gone from the store, and two
+ * fields may look the same, by the time a long run is analysed.
+ */
+function typingRunTracker(): (field: EventTarget | null, eventId: string, at: number) => string {
+  const runs = new WeakMap<object, { id: string; at: number }>();
+  return (field, eventId, at) => {
+    const run = field ? runs.get(field) : undefined;
+    if (run && at - run.at <= TYPING_RUN_GAP_MS) {
+      run.at = at;
+      return run.id;
+    }
+    if (field) runs.set(field, { id: eventId, at });
+    return eventId;
+  };
+}
+
 export function createUIEventHandler(): (domEvent: Event) => void {
+  const typingRunOf = typingRunTracker();
   return (domEvent: Event): void => {
     try {
       const eventType = domEvent.type as UIEventType;
@@ -64,7 +83,10 @@ export function createUIEventHandler(): (domEvent: Event) => void {
       if (label !== undefined) event.label = label;
       if (domTimestamp !== undefined) event.domTimestamp = domTimestamp;
       // Lets the analysis tell typing apart from shortcuts / arrow keys on buttons.
-      if (eventType === "keydown" || eventType === "input" || eventType === "change") event.editable = isTextEntryTarget(domEvent.target);
+      if (eventType === "keydown" || eventType === "input" || eventType === "change") {
+        event.editable = isTextEntryTarget(domEvent.target);
+        if (event.editable) event.typingRun = typingRunOf(domEvent.target, event.eventId, timestamp);
+      }
       if (traceId !== undefined) event.traceId = traceId;
       if (startsTrace) event.startsTrace = true;
       pushEvent(event);

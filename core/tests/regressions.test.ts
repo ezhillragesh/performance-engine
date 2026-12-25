@@ -174,7 +174,7 @@ describe("a long animation frame without blocking time is not a long task", () =
     b.trigger("click", 0);
     b.longTask(1, 300, { blockingDuration: 244 });
     const [insight] = ofType(analyzeEvents(b.events), "long-task");
-    expect(insight!.message).toContain("longest 294ms");
+    expect(insight!.message).toContain("longest 294 ms");
   });
 });
 

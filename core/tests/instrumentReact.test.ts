@@ -10,7 +10,7 @@ import {
   type FiberLike,
   type FiberRootLike,
 } from "../react/instrumentReact.js";
-import { getEvents, resetStore } from "../logger/store.js";
+import { getEvents, resetStore, setStorePaused } from "../logger/store.js";
 import { setRenderTrackingEnabled } from "../tracker/renderTracker.js";
 import { beginTrace, resetTraceContext } from "../trace/traceContext.js";
 import type { RenderEvent } from "../types/events.js";
@@ -190,6 +190,35 @@ describe("fiber walk", () => {
 });
 
 describe("instrumentReact hook", () => {
+  it("an update made during a pause does not lend its trace to a later commit", async () => {
+    setRenderTrackingEnabled(true);
+    const stop = instrumentReact();
+    try {
+      const hook = (window as unknown as Win)[HOOK] as { onCommitFiberRoot(id: number, root: unknown): void };
+      const { root } = mountTree();
+      const lanes = root as FiberRootLike & { pendingLanes: number };
+      const commit = (remaining = 0): void => {
+        lanes.pendingLanes = remaining;
+        hook.onCommitFiberRoot(1, root);
+      };
+      commit();
+      beginTrace("click");
+      setStorePaused(true);
+      lanes.pendingLanes = 32;
+      beginTrace("click"); // notes the lane for the first click
+      commit();
+      setStorePaused(false);
+      resetStore();
+      const live = beginTrace("click");
+      await new Promise((resolve) => setTimeout(resolve, 10)); // a commit after the click's own task
+      commit();
+      expect(new Set(getEvents().map((e) => e.traceId))).toEqual(new Set([live]));
+    } finally {
+      setStorePaused(false);
+      stop();
+    }
+  });
+
   it("creates a minimal hook when none exists", () => {
     const stop = instrumentReact();
     const hook = (window as unknown as Win)[HOOK] as { supportsFiber: boolean; inject: (r: unknown) => number; renderers: Map<number, unknown> };

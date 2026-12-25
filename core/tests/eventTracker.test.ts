@@ -41,6 +41,22 @@ describe("event tracker", () => {
     expect(event!.traceId).toBeDefined();
   });
 
+  it("gives the keystrokes of one field one run id, also when another field looks the same", () => {
+    document.body.innerHTML = '<input class="field"><input class="field"><button>b</button>';
+    const [a, b] = Array.from(document.querySelectorAll("input"));
+    const key = (el: Element): void => {
+      clock += 300;
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
+    };
+    [a!, b!, a!, b!].forEach(key);
+    clock += 2000;
+    key(a!);
+    key(document.querySelector("button")!);
+    const runs = uiEvents().map((e) => e.typingRun);
+    const own = uiEvents().map((e) => e.eventId);
+    expect(runs).toEqual([own[0], own[1], own[0], own[1], own[4], undefined]);
+  });
+
   it("does not capture scroll/focus/blur/keyup/pointerup by default", () => {
     const input = document.getElementById("name")!;
     for (const type of ["scroll", "focus", "blur", "keyup", "pointerup"]) {

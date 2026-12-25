@@ -11,6 +11,8 @@ import {
   cascadeRoot,
   createInsight,
   ids,
+  ms,
+  plural,
   renderTime,
   roundMs,
   scaledWeight,
@@ -45,7 +47,7 @@ export const networkBlockingRenderRule: AnalysisRule = {
     for (const trace of context.traces) {
       if (trace.networkRequests.length === 0 || trace.renders.length < MIN_RESPONSE_RENDERS) continue;
       for (const req of trace.networkRequests) {
-        const { ms: waitMs, end: responseEnd } = requestWait(trace, req);
+        const { ms: waitMs, end: responseEnd } = requestWait(req);
         if (waitMs < SLOW_REQUEST_MS) continue;
         // Whole commits: one that started in time is response-driven however long it rendered.
         const after: RenderEvent[] = collapseRendersPerCommit(
@@ -69,7 +71,7 @@ export const networkBlockingRenderRule: AnalysisRule = {
           },
           {
             kind: "measurement",
-            label: `Renders within ${RESPONSE_RENDER_WINDOW_MS}ms after the response`,
+            label: `Renders within ${RESPONSE_RENDER_WINDOW_MS} ms after the response`,
             value: after.length,
             unit: "count",
             threshold: MIN_RESPONSE_RENDERS,
@@ -95,7 +97,7 @@ export const networkBlockingRenderRule: AnalysisRule = {
             severity,
             source: req.url,
             anchor: req.eventId,
-            message: `${req.method} ${req.url} took ${Math.round(waitMs)}ms; ${after.length} render(s) waited for its response.`,
+            message: `${req.method} ${req.url} took ${ms(waitMs)}; ${plural(after.length, "render")} waited for its response.`,
             cause: `Rendering of ${root} depends on the response of ${req.url}, so the UI update is delayed by the full request time.`,
             possibleFix: `Show pending/optimistic UI, cache or prefetch ${req.url} (stale-while-revalidate), or split the response so ${root} can render earlier.`,
             evidence,

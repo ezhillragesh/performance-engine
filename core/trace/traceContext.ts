@@ -8,8 +8,8 @@
  * against the clock.
  *
  * The idle clock only starts when the task that (re)activated the trace has
- * finished: a trace is *pinned* until a zero-delay timer fires after that
- * task, so a slow synchronous handler (e.g. 300ms of work before setState)
+ * finished: a trace is *pinned* until a message (or zero-delay timer) posted by
+ * that task arrives, so a slow synchronous handler (e.g. 300ms of work before setState)
  * does not expire the trace before the render it causes.
  *
  * It is also held while the main thread is blocked: work that *started* inside
@@ -34,9 +34,15 @@ export const TRACE_IDLE_MS = 120;
 export const TRACE_MAX_SEGMENT_MS = 2000;
 /** pointerdown opens a pending trace that a click within this window joins. */
 export const POINTER_JOIN_MS = 500;
+/** Keystrokes in one field further apart than this belong to separate typing runs. */
+export const TYPING_RUN_GAP_MS = 2000;
 /** Follow-up events of one gesture (keydown->input, click->change/submit). */
 export const GESTURE_JOIN_MS = 50;
 const RING_SIZE = 64;
+/** Active segments kept per trace, newest last: a long stream re-activates its trace per chunk. */
+const MAX_SEGMENTS = 32;
+/** An idle timer this late is lost (a faked or frozen timer), not held up by a busy thread. */
+const MAX_BLOCK_MS = 10_000;
 
 export const TRIGGER_EVENT_TYPES: ReadonlySet<UIEventType> = new Set<UIEventType>([
   "click",
@@ -77,6 +83,16 @@ export interface TraceRecord {
   startedAt: number;
   /** Last time work was attributed to the trace. */
   lastActivity: number;
+  /** When the trace was live: [activated, last activity] of each activation. */
+  segments: [start: number, lastActivity: number][];
+}
+
+interface Probe {
+  /** When the timer should fire, on the real clock. */
+  due: number;
+  trace: ActiveTrace;
+  /** `trace.lastActivity` the timer was set for. */
+  since: number;
 }
 
 let active: ActiveTrace | null = null;
@@ -84,7 +100,7 @@ let active: ActiveTrace | null = null;
 let pinned: { id: string; token: number } | null = null;
 let pinCounter = 0;
 /** Pending idle probe of the active trace; `due` is on the real clock, like the timer. */
-let probe: { due: number } | null = null;
+let probe: Probe | null = null;
 /**
  * Trace hidden by `runDetached`: while set (and still the active trace),
  * `getActiveTraceId()` reports no trace. Cleared as soon as any other trace
@@ -92,8 +108,58 @@ let probe: { due: number } | null = null;
  */
 let detachedId: string | null = null;
 let pendingPointer: { traceId: string; at: number } | null = null;
+let leaveListener: ((outgoing: string | undefined) => void) | null = null;
 const ring: TraceRecord[] = [];
 const ringById = new Map<string, TraceRecord>();
+
+/**
+ * Registers the (single) listener told who owns the work scheduled since the
+ * last call: `outgoing` is the live trace, undefined when there is none or it
+ * is uncertain. Called before the context changes hands and at certain
+ * moments while a trace is live.
+ */
+export function onTraceLeave(listener: (outgoing: string | undefined) => void): void {
+  leaveListener = listener;
+}
+
+/** Lateness of the idle probe up to which nothing else can have slipped in before it. */
+const TIMELY_MS = 4;
+
+/**
+ * Timers run late while React renders in slices or the machine is busy. What
+ * was scheduled between the deadline and now can then be anyone's, unless the
+ * current task is known to have begun before the deadline.
+ */
+function pastDeadline(trace: ActiveTrace): boolean {
+  if (pinned !== null && pinned.id === trace.id) return false;
+  const late = -remainingMs(trace, now());
+  const age = taskAgeMs();
+  return late > TIMELY_MS && !(age !== Number.POSITIVE_INFINITY && age >= late);
+}
+
+/** Tells the listener whose work has been going on until now. Call it before extending the trace. */
+function notifyOwner(): void {
+  if (leaveListener === null) return;
+  try {
+    leaveListener((active !== null && pastDeadline(active)) || active === null || detachedId === active.id ? undefined : active.id);
+  } catch {
+    // bookkeeping must never reach the app
+  }
+}
+
+/** Makes `next` the live trace (not detached); the only place `active` is replaced. */
+function switchTo(next: ActiveTrace | null): void {
+  if (active !== next) notifyOwner();
+  active = next;
+  detachedId = null;
+}
+
+/** Hides the live trace `id` (or, with null, shows it again) until the next switch. */
+function setDetached(id: string | null): void {
+  if (detachedId === id) return;
+  notifyOwner();
+  detachedId = id;
+}
 
 /** Time left until `trace` expires by the clock alone (negative when past it). */
 function remainingMs(trace: ActiveTrace, t: number): number {
@@ -102,23 +168,66 @@ function remainingMs(trace: ActiveTrace, t: number): number {
 
 /**
  * True while the idle probe is overdue: its timer could not run, so the
- * current task began before the idle period ended.
+ * current task began before the idle period ended. Browsers throttle the
+ * timers of a hidden page, so there a late timer says nothing.
  */
 function threadBlocked(): boolean {
-  return probe !== null && realNow() > probe.due;
+  if (probe === null) return false;
+  const late = realNow() - probe.due;
+  return late > 0 && late < MAX_BLOCK_MS && !(typeof document !== "undefined" && document.visibilityState === "hidden");
 }
 
 function isExpired(trace: ActiveTrace, t: number): boolean {
   if (pinned !== null && pinned.id === trace.id) return false;
-  return remainingMs(trace, t) < 0 && !threadBlocked();
+  const left = remainingMs(trace, t);
+  return left < 0 && (!threadBlocked() || taskAgeMs() < -left);
+}
+
+/**
+ * How long the current task has been running, when it is an event's (React
+ * renders in message events). The idle timer can be late although no single
+ * task blocks the thread; a task younger than the deadline is then not the
+ * trace's. Infinity when unknown.
+ */
+function taskAgeMs(): number {
+  const at = (globalThis as { event?: { timeStamp?: unknown } }).event?.timeStamp;
+  const age = typeof at === "number" && at > 0 ? realNow() - at : -1;
+  return age >= 0 ? age : Number.POSITIVE_INFINITY;
 }
 
 const scheduleMicrotask: (cb: () => void) => void =
   typeof queueMicrotask === "function" ? queueMicrotask : (cb) => void Promise.resolve().then(cb);
 
+let afterTask: { callbacks: (() => void)[]; post: () => void } | null = null;
+
+/**
+ * A message is delivered right after the current task, while even a 0ms timer
+ * can wait 40ms behind React's render slices, which would lengthen the trace.
+ */
+function messageQueue(): typeof afterTask {
+  if (afterTask !== null) return afterTask;
+  if (typeof document === "undefined" || typeof MessageChannel !== "function") return null;
+  try {
+    const { port1, port2 } = new MessageChannel();
+    const callbacks: (() => void)[] = [];
+    port1.onmessage = () => {
+      for (const cb of callbacks.splice(0)) cb();
+    };
+    (port1 as { unref?: () => void }).unref?.(); // jsdom on Node: do not keep the process alive
+    afterTask = { callbacks, post: () => port2.postMessage(null) };
+  } catch {
+    // fall back to timers
+  }
+  return afterTask;
+}
+
 /** Runs `cb` after the current task (and its microtasks) have finished. */
 function scheduleAfterTask(cb: () => void): void {
-  if (typeof setTimeout === "function") {
+  const queue = messageQueue();
+  if (queue) {
+    queue.callbacks.push(cb);
+    queue.post();
+  } else if (typeof setTimeout === "function") {
     const handle = setTimeout(cb, 0) as unknown as { unref?: () => void };
     handle.unref?.();
   } else {
@@ -126,18 +235,30 @@ function scheduleAfterTask(cb: () => void): void {
   }
 }
 
-/** Keeps one timer due at the end of the active trace's idle period (at most one per 120ms). */
-function armProbe(delayMs: number): void {
+/**
+ * Keeps one timer due at the end of the active trace's idle period (at most
+ * one per 120ms). When it fires and nothing happened since it was set, the
+ * trace is over, whatever the clock says: under fake timers the clock may stand
+ * still, and setting the timer again and again would never end.
+ */
+function armProbe(trace: ActiveTrace, delayMs: number): void {
   if (typeof setTimeout !== "function") return;
-  const mine = { due: realNow() + delayMs };
+  const mine: Probe = { due: realNow() + delayMs, trace, since: trace.lastActivity };
   probe = mine;
   const handle = setTimeout(() => {
     if (probe !== mine) return;
     probe = null;
+    releasePin(); // this is a new task, so the pinning one has ended
     if (!active) return;
-    const held = pinned !== null && pinned.id === active.id;
-    const left = held ? TRACE_IDLE_MS : remainingMs(active, now());
-    if (left >= 0) armProbe(left + 1);
+    if (active !== mine.trace || active.lastActivity !== mine.since) {
+      const left = remainingMs(active, now());
+      if (left >= 0) {
+        notifyOwner();
+        armProbe(active, left + 1);
+        return;
+      }
+    }
+    switchTo(null);
   }, delayMs) as unknown as { unref?: () => void };
   handle.unref?.();
 }
@@ -152,15 +273,22 @@ function pinUntilTaskEnd(id: string): void {
   const token = pinCounter;
   pinned = { id, token };
   scheduleAfterTask(() => {
-    if (pinned === null || pinned.token !== token) return;
-    pinned = null;
-    const t = now();
-    if (active && active.id === id) {
-      if (t > active.lastActivity) active.lastActivity = t;
-      if (active.lastTriggerType !== null && t > active.lastTriggerAt) active.lastTriggerAt = t;
-    }
-    markActivity(id, t);
+    if (pinned !== null && pinned.token === token) releasePin();
   });
+}
+
+/** The task that pinned a trace has ended: its idle clock starts now. */
+function releasePin(): void {
+  if (pinned === null) return;
+  const { id } = pinned;
+  pinned = null;
+  const t = now();
+  if (active && active.id === id) {
+    if (t > active.lastActivity) active.lastActivity = t;
+    if (active.lastTriggerType !== null && t > active.lastTriggerAt) active.lastTriggerAt = t;
+    notifyOwner(); // the handler is done: what it scheduled is known now
+  }
+  markActivity(id, t);
 }
 
 function remember(record: TraceRecord): void {
@@ -174,7 +302,9 @@ function remember(record: TraceRecord): void {
 
 function markActivity(traceId: string, t: number): void {
   const record = ringById.get(traceId);
-  if (record && t > record.lastActivity) record.lastActivity = t;
+  if (!record || t <= record.lastActivity) return;
+  record.lastActivity = t;
+  record.segments[record.segments.length - 1]![1] = t;
 }
 
 function addTriggerTime(traceId: string, time: number): void {
@@ -183,7 +313,6 @@ function addTriggerTime(traceId: string, time: number): void {
 }
 
 function setActive(id: string, t: number, triggerType: UIEventType | null): ActiveTrace {
-  detachedId = null;
   const next: ActiveTrace = {
     id,
     segmentStart: t,
@@ -191,10 +320,15 @@ function setActive(id: string, t: number, triggerType: UIEventType | null): Acti
     lastTriggerType: triggerType,
     lastTriggerAt: triggerType ? t : Number.NEGATIVE_INFINITY,
   };
-  active = next;
+  switchTo(next);
+  const segments = ringById.get(id)?.segments;
+  if (segments && t > segments[segments.length - 1]![1] + TRACE_IDLE_MS) {
+    segments.push([t, t]);
+    if (segments.length > MAX_SEGMENTS) segments.shift();
+  }
   markActivity(id, t);
   pinUntilTaskEnd(id);
-  if (probe === null) armProbe(TRACE_IDLE_MS + 1);
+  if (probe === null || realNow() - probe.due > MAX_BLOCK_MS) armProbe(next, TRACE_IDLE_MS + 1);
   return next;
 }
 
@@ -202,8 +336,7 @@ function setActive(id: string, t: number, triggerType: UIEventType | null): Acti
 export function getActiveTraceId(): string | undefined {
   if (!active) return undefined;
   if (isExpired(active, now())) {
-    active = null;
-    detachedId = null;
+    switchTo(null);
     return undefined;
   }
   if (detachedId === active.id) return undefined;
@@ -224,7 +357,7 @@ export function getActiveTraceId(): string | undefined {
 export function runDetached<T>(fn: () => T): T {
   const id = active && !isExpired(active, now()) ? active.id : null;
   if (id === null || detachedId !== null) return fn();
-  detachedId = id;
+  setDetached(id);
   try {
     return fn();
   } finally {
@@ -232,10 +365,15 @@ export function runDetached<T>(fn: () => T): T {
     // `fn` (e.g. React's useSyncExternalStore), which must also run detached.
     scheduleMicrotask(() =>
       scheduleMicrotask(() => {
-        if (detachedId === id) detachedId = null;
+        if (detachedId === id) setDetached(null);
       }),
     );
   }
+}
+
+/** True while the task that (re)activated the live trace is still running. */
+export function isTriggerTaskRunning(): boolean {
+  return active !== null && pinned !== null && pinned.id === active.id;
 }
 
 /**
@@ -245,6 +383,7 @@ export function runDetached<T>(fn: () => T): T {
 export function captureTraceId(): string | undefined {
   const id = getActiveTraceId();
   if (id && active) {
+    notifyOwner();
     const t = now();
     active.lastActivity = t;
     markActivity(id, t);
@@ -260,7 +399,7 @@ export function beginTrace(
   const t = now();
   const id = generateTraceId();
   const tt = triggerTime ?? t;
-  remember({ traceId: id, triggerType, triggerTime: tt, triggerTimes: [tt], startedAt: t, lastActivity: t });
+  remember({ traceId: id, triggerType, triggerTime: tt, triggerTimes: [tt], startedAt: t, lastActivity: t, segments: [[t, t]] });
   setActive(id, t, triggerType === "manual" ? null : triggerType);
   return id;
 }
@@ -277,7 +416,8 @@ export function beginTrace(
 export function activateTrace(traceId: string): void {
   const t = now();
   if (active && active.id === traceId && !isExpired(active, t)) {
-    detachedId = null;
+    notifyOwner();
+    setDetached(null);
     active.lastActivity = t;
     markActivity(traceId, t);
     pinUntilTaskEnd(traceId);
@@ -294,7 +434,7 @@ export function activateTrace(traceId: string): void {
       if (active !== borrowed) return;
       const back = now();
       if (back > live.lastActivity) live.lastActivity = back;
-      active = live;
+      switchTo(live);
       detachedId = savedDetached === live.id ? savedDetached : null;
       markActivity(live.id, back);
     }),
@@ -318,10 +458,10 @@ export function enterResponseContext(traceId: string | undefined): void {
   const t = now();
   const live = active && !isExpired(active, t) ? active : null;
   if (!live || detachedId === live.id) return;
-  detachedId = live.id;
+  setDetached(live.id);
   scheduleMicrotask(() =>
     scheduleMicrotask(() => {
-      if (detachedId === live.id && active === live) detachedId = null;
+      if (detachedId === live.id && active === live) setDetached(null);
     }),
   );
 }
@@ -378,7 +518,7 @@ export function onUserEvent(eventType: UIEventType, domTimestamp?: number): Trig
     // input after a slow keydown handler), or shortly after it finished.
     ((pinned !== null && pinned.id === current.id) || t - current.lastTriggerAt <= GESTURE_JOIN_MS)
   ) {
-    detachedId = null;
+    setDetached(null);
     current.lastActivity = t;
     current.lastTriggerType = eventType;
     current.lastTriggerAt = t;
@@ -414,13 +554,18 @@ export function findTraceByTriggerTime(time: number, toleranceMs = 50): string |
   return best?.traceId;
 }
 
-/** Most recent trace that was active at `time` (used for long tasks). */
+/**
+ * Most recent trace that was live at `time` (used for long tasks). Between two
+ * activations, e.g. two chunks of a streamed answer, a trace is not live.
+ */
 export function findTraceActiveAt(time: number): string | undefined {
   for (let i = ring.length - 1; i >= 0; i -= 1) {
     const record = ring[i]!;
-    const start = Math.min(record.startedAt, record.triggerTime);
-    if (time >= start - 1 && time <= record.lastActivity + TRACE_IDLE_MS) {
-      return record.traceId;
+    const { segments } = record;
+    for (let s = segments.length - 1; s >= 0; s -= 1) {
+      const [from, last] = segments[s]!;
+      const start = from === record.startedAt ? Math.min(from, record.triggerTime) : from;
+      if (time >= start - 1 && time <= last + TRACE_IDLE_MS) return record.traceId;
     }
   }
   return undefined;
@@ -436,13 +581,12 @@ export function endTrace(traceId: string): void {
   if (pendingPointer !== null && pendingPointer.traceId === traceId) pendingPointer = null;
   if (active !== null && active.id === traceId) {
     markActivity(traceId, now());
-    active = null;
-    detachedId = null;
+    switchTo(null);
   }
 }
 
 export function getRecentTraceRecords(): TraceRecord[] {
-  return ring.map((r) => ({ ...r, triggerTimes: r.triggerTimes.slice() }));
+  return ring.map((r) => ({ ...r, triggerTimes: r.triggerTimes.slice(), segments: r.segments.map(([from, last]) => [from, last]) }));
 }
 
 export function resetTraceContext(): void {

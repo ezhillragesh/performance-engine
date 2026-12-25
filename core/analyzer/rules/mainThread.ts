@@ -11,6 +11,8 @@ import { describeScript, rawScriptName } from "../scripts.js";
 import {
   createInsight,
   ids,
+  ms,
+  plural,
   roundMs,
   scaledWeight,
   severityFromLatency,
@@ -138,10 +140,10 @@ export const longTaskRule: AnalysisRule = {
           // The top script can change when another task joins the group: keep it out of the id.
           idSource: "main thread",
           anchor: group.anchor,
-          message: `${group.tasks.length} long task(s)${where} blocked the main thread (longest ${Math.round(longest)}ms, ${Math.round(blocking)}ms blocking).`,
+          message: `${plural(group.tasks.length, "long task")}${where} blocked the main thread (longest ${ms(longest)}, ${ms(blocking)} blocking).`,
           cause: top
-            ? `Most time went to: ${top.name} (${Math.round(top.duration)}ms).`
-            : "JavaScript, style or layout work ran for longer than 50ms without yielding.",
+            ? `Most time went to: ${top.name} (${ms(top.duration)}).`
+            : "JavaScript, style or layout work ran for longer than 50 ms without yielding.",
           possibleFix:
             "Break the work into smaller chunks (scheduler.yield()/setTimeout), defer non-critical work, or move it to a Web Worker.",
           evidence,

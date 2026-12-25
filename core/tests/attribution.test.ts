@@ -2,7 +2,7 @@
  * Who gets blamed: the right event, the right trace, the right code, once.
  * Each case is a wrong diagnosis seen on an ordinary app in Chromium.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeEvents } from "../analyzer/engine.js";
 import { buildAnalysisContext } from "../analyzer/context.js";
 import { evaluateBudgets } from "../analyzer/budgets.js";
@@ -11,7 +11,8 @@ import { analyzeContext } from "../analyzer/engine.js";
 import { getEvents, getStoreStats, pushEvent, pushEvents, resetStore } from "../logger/store.js";
 import { collectCommitRenders, type FiberLike } from "../react/instrumentReact.js";
 import { sanitizeUrl, startNetworkTracking } from "../tracker/networkTracker.js";
-import { beginTrace, captureTraceId, getActiveTraceId, onUserEvent, resetTraceContext, TRACE_IDLE_MS } from "../trace/traceContext.js";
+import { setTimeSource } from "../tracker/time.js";
+import { activateTrace, beginTrace, captureTraceId, findTraceActiveAt, getActiveTraceId, getRecentTraceRecords, onUserEvent, resetTraceContext, runDetached, TRACE_IDLE_MS } from "../trace/traceContext.js";
 import type { Insight, IssueType } from "../types/insights.js";
 import type { NetworkEvent, TrackedEvent } from "../types/events.js";
 import { render, TraceBuilder } from "./fixtures.js";
@@ -215,19 +216,132 @@ describe("one typing run is one insight", () => {
   });
 });
 
+describe("typing in several fields", () => {
+  /** Keystrokes 300ms apart; `field` picks the label, the run id and nothing else. */
+  function typed(fields: string[], opts: { runs?: boolean; target?: (f: string) => string } = {}): TraceBuilder[] {
+    return fields.map((field, i) => {
+      const b = new TraceBuilder(`${field}${i}`);
+      const at = i * 300;
+      b.trigger("keydown", at, {
+        target: opts.target?.(field) ?? "input.field", label: field, editable: true, eventId: `${field}-${i}`,
+        ...(opts.runs ? { typingRun: `${field}-${fields.indexOf(field)}` } : {}),
+      });
+      b.commitAt(at + 5, ["Form", "Row", "Cell", "Total"], { durationMs: 3, commitTime: at + 9 });
+      return b;
+    });
+  }
+  const loops = (list: TraceBuilder[]): Insight[] =>
+    ofType(analyzeEvents(list.flatMap((b) => b.events)), "keystroke-render-loop").sort((x, y) => (x.message < y.message ? -1 : 1));
+  const covered = (list: Insight[]): unknown[] => list.map((i) => i.metadata!.traceIds);
+
+  it.each([false, true])("keeps fields apart that share a descriptor (run ids: %s)", (runs) => {
+    expect(covered(loops(typed(["First", "First", "Last", "Last"], { runs })))).toEqual([["First0", "First1"], ["Last2", "Last3"]]);
+  });
+
+  it.each([false, true])("loses no keystroke when the user alternates between fields (run ids: %s)", (runs) => {
+    const found = loops(typed(["a", "b", "a", "b"], { runs, target: (f) => `input#${f}` }));
+    expect(covered(found)).toEqual([["a0", "a2"], ["b1", "b3"]]);
+  });
+
+  it("keeps the id when the store has dropped the first keystrokes", () => {
+    const list = typed(["q", "q", "q", "q"], { runs: true });
+    expect(loops(list.slice(2))[0]!.id).toBe(loops(list)[0]!.id);
+  });
+});
+
+describe("a task with a handler and a render", () => {
+  it("counts the render once, for the script that did it", () => {
+    const b = new TraceBuilder();
+    b.trigger("click", 0, { target: "button#go" });
+    b.longTask(1, 170, {
+      scripts: [
+        { invoker: "DIV#root.onclick", sourceFunctionName: "dispatchDiscreteEvent", duration: 100 },
+        { invoker: "MessagePort.onmessage", sourceFunctionName: "performWorkUntilDeadline", duration: 62 },
+      ],
+    });
+    b.commitAt(105, ["Table"], { durationMs: 60, commitTime: 165 });
+    expect(ofType(analyzeEvents(b.events), "long-task")[0]!.cause).toBe("Most time went to: click handler on button#go (100 ms).");
+  });
+});
+
+describe("when a trace is live", () => {
+  it("does not own a task that starts between two chunks of its stream", async () => {
+    let clock = 1000;
+    setTimeSource(() => clock);
+    try {
+      const id = beginTrace("click", 990);
+      await sleep(5);
+      for (clock = 1500; clock <= 3000; clock += 500) {
+        activateTrace(id);
+        await sleep(5); // each chunk in a task of its own
+      }
+      expect([995, 1000, 1119, 1501, 1619, 3100].map((t) => findTraceActiveAt(t))).toEqual(Array(6).fill(id));
+      expect([1130, 1400, 1700, 2900, 3130].map((t) => findTraceActiveAt(t))).toEqual(Array(5).fill(undefined));
+    } finally {
+      setTimeSource(undefined);
+    }
+  });
+
+  it("ends without waiting for a throttled timer when the page is hidden", async () => {
+    vi.stubGlobal("document", { visibilityState: "hidden" });
+    try {
+      const id = beginTrace("click");
+      await sleep(5);
+      expect(getActiveTraceId()).toBe(id);
+      busy(TRACE_IDLE_MS + 30); // no timer can fire
+      expect(getActiveTraceId()).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("starts the idle clock when the handler's task ends, not when a late 0ms timer fires", async () => {
+    vi.stubGlobal("document", {});
+    const setTimer = setTimeout;
+    vi.stubGlobal("setTimeout", (run: () => void, ms = 0) => setTimer(run, ms + 60));
+    try {
+      beginTrace("click");
+      const at = performance.now();
+      await new Promise((resolve) => setTimer(resolve, TRACE_IDLE_MS + 45));
+      expect(getRecentTraceRecords()[0]!.lastActivity).toBeLessThan(at + 40);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([[["setTimeout"]], [["setTimeout", "performance"]]] as const)("its timers come to an end under fake timers (%s)", (toFake) => {
+    vi.useFakeTimers({ toFake: [...toFake] });
+    try {
+      onUserEvent("click");
+      captureTraceId();
+      vi.runAllTimers();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(getActiveTraceId()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("requests", () => {
-  function streamed(commits: number[]): TraceBuilder {
+  function streamed(commits: number[], progressive = false): TraceBuilder {
     const b = new TraceBuilder();
     b.trigger("click", 0);
-    b.request("/api/chat", 10, 3000, { responseStart: 60 });
+    b.request("/api/chat", 10, 3000, { responseStart: 60, ...(progressive ? { progressive } : {}) });
     for (const t of commits) b.commitAt(t, ["Chat", "Message"], { durationMs: 1, commitTime: t + 1 });
     return b;
   }
 
   it("does not call a streamed answer a slow request", () => {
-    const context = buildAnalysisContext(streamed([100, 900, 1800, 3015]).events);
+    const context = buildAnalysisContext(streamed([100, 900, 1800, 3015], true).events);
     expect(ofType(analyzeContext(context), "network-blocking-render")).toHaveLength(0);
     expect(evaluateBudgets(context).find((r) => r.key === "networkRequestMs")!.status).toBe("pass");
+  });
+
+  it("still does when something else rendered while the body was arriving", () => {
+    const context = buildAnalysisContext(streamed([100, 900, 1800, 3015]).events);
+    expect(ofType(analyzeContext(context), "network-blocking-render")).toHaveLength(1);
+    expect(evaluateBudgets(context).find((r) => r.key === "networkRequestMs")!.actual).toBe(3000);
   });
 
   it("still does when the UI waited for the whole body", () => {
@@ -305,5 +419,323 @@ describe("limits", () => {
     expect(kept).toHaveLength(3);
     const [trace] = validateTraces([{ traceId: "t", start: 0, insightIds: raw.map((r) => r.id) }]) as { insightIds: string[] }[];
     expect(trace!.insightIds).toEqual(kept.map((i) => i.id));
+  });
+});
+
+describe("renders per interaction", () => {
+  const actual = (events: readonly TrackedEvent[]): number | null =>
+    evaluateBudgets(buildAnalysisContext(events)).find((r) => r.key === "rendersPerInteraction")!.actual;
+
+  it("counts re-renders, not the UI an interaction opens", () => {
+    const b = new TraceBuilder();
+    b.trigger("click", 0);
+    b.commitAt(10, Array.from({ length: 60 }, () => "Row"), { phase: "mount" });
+    b.commitAt(20, ["List", "Row"]);
+    expect(actual(b.events)).toBe(2);
+    expect(buildTraceSummaries(buildAnalysisContext(b.events))[0]!.renderCount).toBe(62);
+  });
+
+  it("counts the busiest second, so a long stream is not one huge interaction", () => {
+    const b = new TraceBuilder();
+    b.trigger("click", 0);
+    for (let i = 0; i < 100; i += 1) b.commitAt(100 + i * 100, ["Message"]);
+    expect(actual(b.events)).toBe(11);
+  });
+});
+
+describe("updates that commit after the trace went idle", () => {
+  const TRANSITION = 256;
+  const DEFAULT = 32;
+  interface Root {
+    current: FiberLike;
+    pendingLanes: number;
+  }
+  function makeRoot(): Root {
+    const child: FiberLike = { tag: 0, type: function View() {}, flags: 1, memoizedProps: {}, alternate: null };
+    const root = { current: { tag: 3, child, alternate: null } as FiberLike, pendingLanes: 0 };
+    collectCommitRenders(root); // the first commit makes the root known
+    return root;
+  }
+  const commit = (root: Root, remaining = 0): string | undefined => {
+    root.pendingLanes = remaining;
+    return collectCommitRenders(root)[0]!.traceId;
+  };
+  const idle = (): Promise<void> => sleep(TRACE_IDLE_MS + 40);
+
+  it("gives a transition to the interaction that started it, without re-opening its window", async () => {
+    const root = makeRoot();
+    const id = beginTrace("click");
+    root.pendingLanes = TRANSITION;
+    await idle();
+    expect(getActiveTraceId()).toBeUndefined();
+    expect(commit(root)).toBe(id);
+    expect(getActiveTraceId()).toBeUndefined();
+  });
+
+  it("leaves unrelated commits and later updates alone while the transition is pending", async () => {
+    const root = makeRoot();
+    const id = beginTrace("click");
+    root.pendingLanes = TRANSITION;
+    await idle();
+    expect(commit(root, TRANSITION)).toBeUndefined(); // a timer's update, committed first
+    expect(commit(root)).toBe(id);
+    expect(commit(root)).toBeUndefined();
+  });
+
+  it("does not claim a transition that was pending before the click", async () => {
+    const root = makeRoot();
+    root.pendingLanes = TRANSITION;
+    beginTrace("click");
+    await idle();
+    expect(commit(root)).toBeUndefined();
+  });
+
+  it("keeps an earlier trace's ordinary update out of a newer interaction, except in that one's own task", async () => {
+    const root = makeRoot();
+    const first = beginTrace("click");
+    root.pendingLanes = DEFAULT;
+    const second = beginTrace("keydown");
+    expect(commit(root)).toBe(second); // flushed together with the keystroke's own update
+    await idle();
+
+    const third = beginTrace("click");
+    root.pendingLanes = DEFAULT;
+    beginTrace("keydown");
+    await sleep(20);
+    expect(commit(root)).toBe(third);
+    expect(first).not.toBe(second);
+  });
+
+  it("claims nothing that was scheduled between the deadline and a late idle timer", async () => {
+    const root = makeRoot();
+    const id = beginTrace("click");
+    root.pendingLanes = TRANSITION;
+    await sleep(20);
+    busy(TRACE_IDLE_MS + 40); // the timer is overdue, as between two render slices
+    root.pendingLanes = TRANSITION | DEFAULT; // someone else's update
+    await sleep(5);
+    expect(getActiveTraceId()).toBeUndefined();
+    expect(commit(root, TRANSITION)).toBeUndefined();
+    expect(commit(root)).toBe(id);
+  });
+
+  it("claims nothing for the trace when detached work runs while the idle timer is late", async () => {
+    const root = makeRoot();
+    beginTrace("click");
+    await sleep(20);
+    busy(TRACE_IDLE_MS + 40);
+    root.pendingLanes = DEFAULT; // someone else's update
+    runDetached(() => undefined); // the engine's own analysis interval
+    await sleep(5);
+    expect(commit(root)).toBeUndefined();
+  });
+
+  it("does not give a late idle timer's trace to a task that began after the deadline", async () => {
+    const g = globalThis as { event?: unknown };
+    const root = makeRoot();
+    const id = beginTrace("click");
+    await sleep(20);
+    busy(TRACE_IDLE_MS + 40);
+    try {
+      g.event = { timeStamp: performance.now() - TRACE_IDLE_MS - 30 }; // a render slice since before the deadline
+      expect(getActiveTraceId()).toBe(id);
+      g.event = { timeStamp: performance.now() - 5 }; // a new one, the timer still has not run
+      root.pendingLanes = DEFAULT;
+      expect(commit(root)).toBeUndefined();
+    } finally {
+      delete g.event;
+    }
+  });
+
+  it("does not blame the live interaction for an update made by detached work", async () => {
+    const root = makeRoot();
+    const id = beginTrace("click");
+    await sleep(20);
+    runDetached(() => {
+      root.pendingLanes = DEFAULT; // the engine's own UI, committed in a later task
+    });
+    await sleep(5);
+    expect(getActiveTraceId()).toBe(id);
+    expect(commit(root)).toBeUndefined();
+    expect(getActiveTraceId()).toBe(id);
+  });
+
+  it("works without lanes (React 16, other renderers)", () => {
+    const id = beginTrace("click");
+    const root = { current: makeRoot().current };
+    collectCommitRenders(root);
+    expect(collectCommitRenders(root)[0]!.traceId).toBe(id);
+  });
+});
+
+describe("streamed bodies", () => {
+  const g = globalThis as { fetch?: typeof fetch };
+  const realFetch = g.fetch;
+  let stop: (() => void) | undefined;
+  const GAP = TRACE_IDLE_MS + 40;
+  const source = (chunks: number): ReadableStream<Uint8Array> => {
+    let i = 0;
+    return new ReadableStream({
+      async pull(controller) {
+        await sleep(GAP);
+        if (i === chunks) controller.close();
+        else controller.enqueue(new TextEncoder().encode(`c${i++}`));
+      },
+    });
+  };
+  async function open(body: ReadableStream | string | null = source(2)): Promise<{ id: string; response: Response; native: Response }> {
+    const native = new Response(body);
+    g.fetch = (async () => native) as unknown as typeof fetch;
+    stop = startNetworkTracking();
+    const id = beginTrace("click");
+    return { id, response: await g.fetch!("/chat"), native };
+  }
+  afterEach(() => {
+    stop?.();
+    stop = undefined;
+    g.fetch = realFetch;
+  });
+
+  /** Trace live after each chunk. */
+  async function drain(stream: ReadableStream): Promise<(string | undefined)[]> {
+    const live: (string | undefined)[] = [];
+    const reader = stream.getReader();
+    while (!(await reader.read()).done) live.push(getActiveTraceId());
+    return live;
+  }
+
+  it("re-enters the trace for every chunk of a reader", async () => {
+    const { id, response } = await open();
+    expect(await drain(response.body!)).toEqual([id, id]);
+  });
+
+  it("follows for-await, clone, tee and pipeThrough", async () => {
+    const { id, response } = await open(source(1));
+    const live: (string | undefined)[] = [];
+    for await (const _ of response.clone().body as unknown as AsyncIterable<Uint8Array>) live.push(getActiveTraceId());
+    expect(live).toEqual([id]);
+    const [left, right] = response.body!.tee();
+    void right.cancel();
+    expect(await drain(left.pipeThrough(new TransformStream()))).toEqual([id]);
+  });
+
+  it("only borrows the context from a newer interaction", async () => {
+    const { id, response } = await open(source(1));
+    const reader = response.body!.getReader();
+    const read = reader.read().then(() => getActiveTraceId());
+    await sleep(GAP - 30);
+    const newer = beginTrace("keydown");
+    expect(await read).toBe(id);
+    await sleep(5);
+    expect(getActiveTraceId()).toBe(newer);
+  });
+
+  it("hands the app the same native objects and the same outcomes", async () => {
+    const { response, native } = await open("text");
+    expect(response).toBe(native);
+    expect(response).toBeInstanceOf(Response);
+    expect(Object.keys(response)).toEqual([]);
+    expect(response.body).toBeInstanceOf(ReadableStream);
+    expect(response.body).toBe(response.body);
+    expect(await response.text()).toBe("text");
+    expect(response.bodyUsed).toBe(true);
+    await expect(response.json()).rejects.toThrow(TypeError); // body already used
+    expect(() => response.clone()).toThrow(TypeError);
+  });
+
+  it("supports what HTTP libraries do with a response", async () => {
+    // Progress tracking (axios): read the body by hand and build a new response from it.
+    let { response } = await open("abc");
+    const reader = response.body!.getReader();
+    const copy = new ReadableStream({
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+    });
+    expect(await new Response(copy, response).text()).toBe("abc");
+    stop!();
+
+    // Overwriting a reader on the response (ky), and native consumers of the stream (mocking libraries).
+    ({ response } = await open("[1]"));
+    const clone = response.clone();
+    response.json = async () => "custom";
+    expect(await response.json()).toBe("custom");
+    expect(await new Response(clone.body).json()).toEqual([1]);
+    stop!();
+
+    ({ response } = await open("piped"));
+    const seen: number[] = [];
+    await response.body!.pipeTo(new WritableStream({ write: (c: Uint8Array) => void seen.push(c.length) }));
+    expect(seen).toEqual([5]);
+    stop!();
+
+    ({ response } = await open(null));
+    expect(response.body).toBeNull();
+  });
+
+  it("passes stream errors and cancellation through unchanged", async () => {
+    const failure = new Error("connection lost");
+    let cancelled: unknown;
+    let { response } = await open(new ReadableStream({ start: (c) => c.error(failure) }));
+    await expect(response.body!.getReader().read()).rejects.toBe(failure);
+    stop!();
+    ({ response } = await open(new ReadableStream({ cancel: (reason) => void (cancelled = reason) })));
+    await response.body!.cancel("enough");
+    expect(cancelled).toBe("enough");
+  });
+
+  it("wraps nothing on a request that no interaction started", async () => {
+    g.fetch = (async () => new Response("x")) as unknown as typeof fetch;
+    stop = startNetworkTracking();
+    const response = await g.fetch!("/poll");
+    expect(Object.getOwnPropertyNames(response)).toEqual(Object.getOwnPropertyNames(new Response("x")));
+  });
+});
+
+describe("overlapping requests to one URL", () => {
+  it("keeps each request's own timing when the first one ends last", async () => {
+    const g = globalThis as Record<string, unknown>;
+    const saved = { PerformanceObserver: g.PerformanceObserver, fetch: g.fetch };
+    const hadDocument = "document" in g;
+    let deliver: ((entry: unknown) => void) | undefined;
+    g.PerformanceObserver = class {
+      static supportedEntryTypes = ["resource"];
+      constructor(cb: (list: { getEntries(): unknown[] }) => void) {
+        deliver = (entry) => cb({ getEntries: () => [entry] });
+      }
+      observe(): void {}
+      disconnect(): void {}
+    };
+    if (!hadDocument) g.document = {};
+    g.fetch = async () => Object.defineProperty(new Response("x"), "url", { value: "http://localhost/api/race" });
+    const stop = startNetworkTracking();
+    try {
+      const call = async (): Promise<number> => {
+        const at = performance.now();
+        await (g.fetch as typeof fetch)("http://localhost/api/race");
+        return at;
+      };
+      const entry = (startTime: number, ms: number, initiatorType = "fetch"): unknown => ({
+        name: "http://localhost/api/race", initiatorType, startTime, responseEnd: startTime + ms, transferSize: 1, encodedBodySize: 1, decodedBodySize: 1,
+      });
+      const first = await call();
+      await sleep(30);
+      const second = await call();
+      busy(5);
+      deliver!(entry(second, 2, "img")); // not a fetch: ignored
+      deliver!(entry(second, 4));
+      deliver!(entry(first, 25));
+      const durations = getEvents().map((e) => Math.round((e as NetworkEvent).duration));
+      expect(durations).toHaveLength(2);
+      expect(durations[0]).toBeGreaterThanOrEqual(24);
+      expect(durations[1]).toBeLessThanOrEqual(6);
+    } finally {
+      stop();
+      g.PerformanceObserver = saved.PerformanceObserver;
+      g.fetch = saved.fetch;
+      if (!hadDocument) delete g.document;
+    }
   });
 });

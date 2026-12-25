@@ -12,6 +12,10 @@
  *   PerformanceResourceTiming entry arrives (i.e. when the body completed),
  *   falling back to the headers time after RESOURCE_WAIT_MS. XHR is recorded
  *   at `loadend`, which is already after the body.
+ * - A Response built in the page (a mock, a fetch wrapper) has no such entry
+ *   and is recorded at once. If a traced interaction starts reading its body
+ *   straight away, it is recorded when that read ends; a body read later, or
+ *   without a trace, is not part of `duration`.
  * - Installation is ref-counted and idempotent; the original functions are
  *   restored when the last tracker stops.
  */
@@ -19,6 +23,7 @@
 import type { HttpMethod, NetworkEvent } from "../types/events.js";
 import { pushEvent } from "../logger/store.js";
 import { captureTraceId, enterResponseContext } from "../trace/traceContext.js";
+import { endProgress, noteChunk, type BodyProgress } from "./bodyProgress.js";
 import { generateEventId, getCurrentSessionId } from "./id.js";
 import { now } from "./time.js";
 
@@ -94,6 +99,7 @@ interface ResourceMatch {
 
 interface ResourceEntryLike {
   name: string;
+  initiatorType?: string;
   startTime: number;
   responseEnd: number;
   transferSize: number;
@@ -110,33 +116,56 @@ function matchFromEntry(entry: ResourceEntryLike): ResourceMatch {
   return match;
 }
 
-/** Best-effort correlation with the PerformanceResourceTiming entry. */
-function findResourceTiming(rawUrl: string, start: number): ResourceMatch | undefined {
+/** A request starts at most this long before its resource entry says it did (clock rounding). */
+const START_TOLERANCE_MS = 5;
+
+/** `initiatorType` of the entries that can belong to a request (an <img> may share its URL). */
+const ENTRY_TYPE = { fetch: "fetch", xhr: "xmlhttprequest" } as const;
+
+function couldBelongTo(entry: ResourceEntryLike, meta: RequestMeta): boolean {
+  return (
+    entry.responseEnd > 0 &&
+    entry.startTime + START_TOLERANCE_MS >= meta.start &&
+    (entry.initiatorType === undefined || entry.initiatorType === ENTRY_TYPE[meta.initiator])
+  );
+}
+
+/**
+ * Best-effort correlation with the PerformanceResourceTiming entry: the one
+ * that started closest after the request (several can share its URL).
+ */
+function findResourceTiming(meta: RequestMeta): ResourceMatch | undefined {
   try {
-    if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") {
+    if (!meta.href || typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") {
       return undefined;
     }
-    const href = absoluteUrl(rawUrl);
-    if (!href) return undefined;
-    const entries = performance.getEntriesByName(href, "resource") as PerformanceResourceTiming[];
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const entry = entries[i]!;
-      if (entry.startTime + 5 < start) break;
-      if (!(entry.responseEnd > 0)) continue;
-      return matchFromEntry(entry);
+    let best: ResourceEntryLike | undefined;
+    for (const entry of performance.getEntriesByName(meta.href, "resource") as unknown as ResourceEntryLike[]) {
+      if (couldBelongTo(entry, meta) && (!best || entry.startTime < best.startTime)) best = entry;
     }
+    return best && matchFromEntry(best);
   } catch {
-    // ignore
+    return undefined;
   }
-  return undefined;
 }
 
 interface RequestMeta {
   rawUrl: string;
+  /** Absolute URL at request time (the page may navigate before the response). */
+  href: string | undefined;
   method: NetworkEvent["method"];
   start: number;
   traceId: string | undefined;
   initiator: "fetch" | "xhr";
+  /** Resource timing that arrived before the response reached the page. */
+  timing?: ResourceMatch;
+  /** Chunks the app read from the body, and what was rendered from them (traced fetches). */
+  progress?: BodyProgress;
+  /** Last time the app's read of the body made progress. */
+  bodyAt?: number;
+  /** Told when the app starts / ends reading the body (page-built responses only). */
+  onBodyRead?: () => void;
+  onBodyEnd?: () => void;
   /** Removes XHR listeners (set while a request is in flight). */
   cleanup?: () => void;
 }
@@ -151,8 +180,9 @@ interface Outcome {
 
 function record(meta: RequestMeta, outcome: Outcome, known?: ResourceMatch, observedEnd?: number): void {
   try {
+    const progressive = meta.progress !== undefined && endProgress(meta.progress);
     const end = observedEnd ?? now();
-    const timing = known ?? findResourceTiming(meta.rawUrl, meta.start);
+    const timing = known ?? findResourceTiming(meta);
     const latest = now();
     const endTime = timing && timing.responseEnd >= meta.start && timing.responseEnd <= latest + 1 ? timing.responseEnd : end;
     const duration = Math.max(0, Math.round((endTime - meta.start) * 100) / 100);
@@ -172,6 +202,7 @@ function record(meta: RequestMeta, outcome: Outcome, known?: ResourceMatch, obse
     const size = timing?.responseSize ?? outcome.responseSize;
     if (size !== undefined) event.responseSize = size;
     if (outcome.headersAt !== undefined) event.responseStart = Math.min(Math.max(outcome.headersAt, meta.start), meta.start + duration);
+    if (progressive) event.progressive = true;
     if (outcome.error !== undefined) event.error = outcome.error;
     if (meta.traceId !== undefined) event.traceId = meta.traceId;
     pushEvent(event);
@@ -236,12 +267,15 @@ export const RESOURCE_WAIT_MS = 10_000;
 interface PendingFetch {
   meta: RequestMeta;
   outcome: Outcome;
-  href: string;
   headersAt: number;
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 let pendingFetches: PendingFetch[] = [];
+/** Fetches that have not reached their headers yet: an entry may be theirs, not a pending one's. */
+let openFetches = new Set<RequestMeta>();
+/** XHRs between send() and loadend (or the open() that cancels them). */
+const openXhrs = new Set<RequestMeta>();
 let resourceObserver: { disconnect(): void } | null = null;
 
 function resourceTimingObservable(): boolean {
@@ -260,15 +294,33 @@ function flushPending(item: PendingFetch, match?: ResourceMatch): void {
   if (idx < 0) return;
   pendingFetches.splice(idx, 1);
   if (item.timer !== undefined) clearTimeout(item.timer);
-  record(item.meta, item.outcome, match, item.headersAt);
+  item.meta.onBodyRead = item.meta.onBodyEnd = undefined;
+  record(item.meta, item.outcome, match, Math.max(item.headersAt, item.meta.bodyAt ?? 0));
 }
 
+/**
+ * Gives each entry to the request for that URL that started closest before
+ * it. Overlapping requests to one URL finish in any order, so "the oldest one"
+ * would swap their timings.
+ */
 function onResourceEntries(entries: readonly ResourceEntryLike[]): void {
   for (const entry of entries) {
-    if (!(entry.responseEnd > 0)) continue;
-    // Oldest pending request for this URL that started before the entry.
-    const item = pendingFetches.find((p) => p.href === entry.name && entry.startTime + 5 >= p.meta.start);
+    let item: PendingFetch | undefined;
+    let meta: RequestMeta | undefined;
+    const closer = (m: RequestMeta): boolean =>
+      m.href === entry.name && m.timing === undefined && couldBelongTo(entry, m) && (!meta || m.start > meta.start);
+    for (const p of pendingFetches) {
+      if (!closer(p.meta)) continue;
+      item = p;
+      meta = p.meta;
+    }
+    for (const m of openFetches) {
+      if (!closer(m)) continue;
+      item = undefined;
+      meta = m;
+    }
     if (item) flushPending(item, matchFromEntry(entry));
+    else if (meta) meta.timing = matchFromEntry(entry);
   }
 }
 
@@ -297,20 +349,52 @@ function ensureResourceObserver(): boolean {
 function recordFetch(meta: RequestMeta, outcome: Outcome): void {
   const headersAt = now();
   outcome.headersAt = headersAt;
-  const href = absoluteUrl(meta.rawUrl);
-  if (!href || !resourceTimingObservable() || !ensureResourceObserver()) {
-    record(meta, outcome, undefined, headersAt);
+  if (meta.timing || !meta.href || !resourceTimingObservable() || !ensureResourceObserver()) {
+    record(meta, outcome, meta.timing, headersAt);
     return;
   }
-  const item: PendingFetch = { meta, outcome, href, headersAt, timer: undefined };
+  const item: PendingFetch = { meta, outcome, headersAt, timer: undefined };
   pendingFetches.push(item);
-  item.timer = setTimeout(() => flushPending(item), RESOURCE_WAIT_MS);
+  waitThenFlush(item, RESOURCE_WAIT_MS);
+}
+
+function waitThenFlush(item: PendingFetch, ms: number): void {
+  if (item.timer !== undefined) clearTimeout(item.timer);
+  item.timer = setTimeout(() => flushPending(item), ms);
   (item.timer as { unref?: () => void }).unref?.();
+}
+
+/**
+ * True for a Response built by page code. Opaque responses have an empty url
+ * too, but another type; one served by a service worker has the request's url.
+ */
+function isPageBuilt(response: Response): boolean {
+  return response.url === "" && response.type === "default";
+}
+
+/** Records a page-built response: now, or when the read its caller starts right away has ended. */
+function recordPageBuilt(meta: RequestMeta, outcome: Outcome): void {
+  const headersAt = now();
+  outcome.headersAt = headersAt;
+  if (meta.traceId === undefined) {
+    record(meta, outcome, meta.timing, headersAt); // its body is not watched
+    return;
+  }
+  const item: PendingFetch = { meta, outcome, headersAt, timer: undefined };
+  pendingFetches.push(item);
+  meta.onBodyEnd = () => flushPending(item);
+  // The caller's continuation runs before the next task: by then it is reading or it is not.
+  waitThenFlush(item, 0);
+  meta.onBodyRead = () => {
+    meta.onBodyRead = undefined;
+    waitThenFlush(item, RESOURCE_WAIT_MS);
+  };
 }
 
 function stopResourceObserver(): void {
   for (const item of pendingFetches.slice()) flushPending(item);
   pendingFetches = [];
+  openFetches = new Set();
   try {
     resourceObserver?.disconnect();
   } catch {
@@ -324,53 +408,156 @@ function stopResourceObserver(): void {
 let refCount = 0;
 let restoreFns: Array<() => void> = [];
 
-const BODY_READERS = ["json", "text", "blob", "arrayBuffer", "formData"] as const;
+const BODY_READERS = ["json", "text", "blob", "arrayBuffer", "formData", "bytes"] as const;
 
 /**
- * `fetch` resolves at the headers; `await response.json()` resolves when the
- * body is complete, possibly long after the response window closed. The body
- * readers of a traced response therefore open the window again when they
- * settle, so the state update that follows keeps its cause.
+ * A response keeps re-opening its trace for this long after the request
+ * started. Longer than a streamed answer, shorter than an event stream that
+ * stays open for the life of the page and is no longer news about the click.
  */
-function reenterOnBody(response: Response, traceId: string | undefined): void {
+export const BODY_TRACE_MAX_MS = 60_000;
+
+type AnyFn = (this: unknown, ...args: unknown[]) => unknown;
+
+/**
+ * Replaces `target[name]` on this one object (own, non-enumerable, writable).
+ * `wrap` must call the original first and outside any try, so the app gets
+ * exactly the original's result, exception and `this`.
+ *
+ * Known limit: `for (key in response)` no longer lists the wrapped names, since
+ * a non-enumerable own property hides the prototype's. Making them enumerable
+ * would put them into `Object.keys()` and `{ ...response }` instead, which is
+ * more likely to break an app than a missing key in a for-in loop.
+ */
+function wrapMethod(target: object, name: PropertyKey, wrap: (original: AnyFn) => AnyFn): void {
+  try {
+    const original = (target as Record<PropertyKey, unknown>)[name];
+    if (typeof original !== "function") return;
+    const own = Object.prototype.hasOwnProperty.call(target, name);
+    // Looked up at call time: the app may give the object another prototype (a Response subclass).
+    const current: AnyFn = function (this: unknown, ...args) {
+      const inherited: unknown = own ? original : Reflect.get(Object.getPrototypeOf(target) ?? {}, name, this);
+      return (typeof inherited === "function" ? (inherited as AnyFn) : (original as AnyFn)).apply(this, args);
+    };
+    Object.defineProperty(target, name, { configurable: true, writable: true, value: wrap(current) });
+  } catch {
+    // frozen or exotic object: leave it alone
+  }
+}
+
+/**
+ * `fetch` resolves at the headers; the body arrives later, possibly long after
+ * the response window closed. What a traced response's body delivers therefore
+ * opens the window again: when `json()` & co. settle, and for every chunk read
+ * from the stream (also through `clone()`, `tee()` and `pipeThrough()`).
+ *
+ * Only JavaScript-visible methods of this response's own objects are wrapped.
+ * The browser's internal consumers (`new Response(stream)`, `pipeTo`, caches,
+ * service workers) never call them and see the untouched native objects.
+ */
+function reenterOnBody(response: Response, meta: RequestMeta): void {
+  const { traceId, start: startedAt } = meta;
   if (traceId === undefined) return;
+
   const enter = (): void => {
     try {
-      enterResponseContext(traceId);
+      if (refCount > 0 && now() - startedAt <= BODY_TRACE_MAX_MS) enterResponseContext(traceId);
     } catch {
       // ignore
     }
   };
-  for (const name of BODY_READERS) {
+  /** Bookkeeping for one settled read; `chunk` when it delivered part of the body. */
+  const onRead = (chunk: boolean): void => {
     try {
-      const original = response[name] as unknown;
-      if (typeof original !== "function") continue;
-      Object.defineProperty(response, name, {
-        configurable: true,
-        writable: true,
-        value: function (this: unknown, ...args: unknown[]): Promise<unknown> {
-          const body = (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
-          if (!live(body)) return body;
-          return body.then(
-            (value) => {
-              enter();
-              return value;
-            },
-            (error: unknown) => {
-              enter();
-              throw error;
-            },
-          );
-        },
-      });
+      meta.bodyAt = now();
+      if (!chunk) meta.onBodyEnd?.();
+      else if (meta.progress) noteChunk(meta.progress);
     } catch {
-      // frozen or exotic response: leave it alone
+      // ignore
     }
+  };
+  /** The same outcome as the original's, with the trace live for the caller's continuation. */
+  const enteringMethod =
+    (chunked: boolean) =>
+    (original: AnyFn): AnyFn =>
+      function (this: unknown, ...args: unknown[]) {
+        const result = original.apply(this, args);
+        if (refCount === 0 || !(result instanceof Promise)) return result;
+        meta.onBodyRead?.();
+        return result.then(
+          (value: unknown) => {
+            onRead(chunked && (value as { done?: boolean } | undefined)?.done === false);
+            enter();
+            return value;
+          },
+          (error: unknown) => {
+            onRead(false);
+            enter();
+            throw error;
+          },
+        );
+      };
+
+  const seen = new WeakSet<object>();
+  const wrapStream = (stream: unknown): void => {
+    if (typeof ReadableStream !== "function" || !(stream instanceof ReadableStream) || seen.has(stream)) return;
+    seen.add(stream);
+    wrapMethod(stream, "getReader", (original) => function (this: unknown, ...args) {
+      const reader = original.apply(this, args);
+      if (reader && typeof reader === "object") wrapMethod(reader, "read", enteringMethod(true));
+      return reader;
+    });
+    const iterate = (original: AnyFn): AnyFn =>
+      function (this: unknown, ...args) {
+        const iterator = original.apply(this, args);
+        if (iterator && typeof iterator === "object") wrapMethod(iterator, "next", enteringMethod(true));
+        return iterator;
+      };
+    wrapMethod(stream, "values", iterate);
+    wrapMethod(stream, Symbol.asyncIterator, iterate);
+    wrapMethod(stream, "tee", (original) => function (this: unknown, ...args) {
+      const branches = original.apply(this, args);
+      if (Array.isArray(branches)) branches.forEach(wrapStream);
+      return branches;
+    });
+    wrapMethod(stream, "pipeThrough", (original) => function (this: unknown, ...args) {
+      const readable = original.apply(this, args);
+      wrapStream(readable);
+      return readable;
+    });
+  };
+
+  for (const name of BODY_READERS) wrapMethod(response, name, enteringMethod(false));
+  wrapMethod(response, "clone", (original) => function (this: unknown, ...args) {
+    const copy = original.apply(this, args);
+    if (copy && typeof copy === "object") reenterOnBody(copy as Response, meta);
+    return copy;
+  });
+  try {
+    // `body` is an accessor on the prototype; reading it early would be harmless but is not our call.
+    const original = bodyGetter(response);
+    if (!original) return;
+    const own = Object.prototype.hasOwnProperty.call(response, "body");
+    Object.defineProperty(response, "body", {
+      configurable: true,
+      get(this: unknown) {
+        const getBody = own ? original : (bodyGetter(Object.getPrototypeOf(response) as object) ?? original);
+        const stream = getBody.call(this);
+        wrapStream(stream);
+        return stream;
+      },
+    });
+  } catch {
+    // ignore
   }
 }
 
-function live(value: unknown): value is Promise<unknown> {
-  return refCount > 0 && value !== null && typeof value === "object" && typeof (value as { then?: unknown }).then === "function";
+function bodyGetter(response: object): AnyFn | undefined {
+  for (let o: object | null = response; o; o = Object.getPrototypeOf(o) as object | null) {
+    const own = Object.getOwnPropertyDescriptor(o, "body");
+    if (own) return own.get as AnyFn | undefined;
+  }
+  return undefined;
 }
 
 function installFetch(): void {
@@ -390,33 +577,47 @@ function installFetch(): void {
     let meta: RequestMeta | undefined;
     try {
       const { rawUrl, method } = describeFetchInput(input, init);
-      meta = { rawUrl, method, start: now(), traceId: captureTraceId(), initiator: "fetch" };
+      meta = { rawUrl, href: absoluteUrl(rawUrl), method, start: now(), traceId: captureTraceId(), initiator: "fetch" };
+      if (resourceTimingObservable()) ensureResourceObserver();
+      openFetches.add(meta);
     } catch {
       meta = undefined;
     }
-    const pending = originalFetch.call(globalThis, input, init);
+    let pending: Promise<Response>;
+    try {
+      pending = originalFetch.call(globalThis, input, init);
+    } catch (error) {
+      if (meta) openFetches.delete(meta);
+      throw error;
+    }
     if (!meta) return pending;
     const m = meta;
     return pending.then(
       (response) => {
+        if (!live) return response; // stopped meanwhile: nothing to record, nothing to re-enter
         // Bookkeeping must never turn the app's successful fetch into a rejection.
         try {
+          openFetches.delete(m);
           const outcome: Outcome = { status: response.status };
           const len = contentLength(response);
           if (len !== undefined) outcome.responseSize = len;
           if (!response.ok && response.status >= 400) outcome.error = `HTTP ${response.status}`;
-          recordFetch(m, outcome);
+          if (m.traceId !== undefined) m.progress = { traceId: m.traceId, fresh: false, commits: 0 };
+          if (isPageBuilt(response)) recordPageBuilt(m, outcome);
+          else recordFetch(m, outcome);
           // Response window: the caller's continuation runs next and inherits the request's
           // trace, or no trace at all when the request had none (never the live interaction).
           enterResponseContext(m.traceId);
-          reenterOnBody(response, m.traceId);
+          reenterOnBody(response, m);
         } catch {
           // ignore
         }
         return response;
       },
       (err: unknown) => {
+        if (!live) throw err;
         try {
+          openFetches.delete(m);
           record(m, { status: 0, error: failureKind(err, signalOf(input, init)) });
           enterResponseContext(m.traceId);
         } catch {
@@ -458,6 +659,7 @@ function installXhr(): void {
       }
       xhrMeta.set(this, {
         rawUrl: typeof url === "string" ? url : String(url),
+        href: absoluteUrl(String(url)),
         method: normaliseMethod(method),
         start: 0,
         traceId: undefined,
@@ -471,9 +673,11 @@ function installXhr(): void {
   };
 
   const patchedSend = function patchedSend(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null): void {
+    let sending: (() => void) | undefined;
     try {
       const meta = live ? xhrMeta.get(this) : undefined;
-      if (meta) {
+      // Already in flight: the browser rejects this send(), and the first one goes on.
+      if (meta && !meta.cleanup) {
         meta.start = now();
         meta.traceId = captureTraceId();
         let failure: string | undefined;
@@ -491,6 +695,7 @@ function installXhr(): void {
         };
         const cleanup = (): void => {
           meta.cleanup = undefined;
+          openXhrs.delete(meta);
           xhr.removeEventListener("loadend", onDone);
           xhr.removeEventListener("readystatechange", onReady);
           xhr.removeEventListener("error", onFail);
@@ -514,11 +719,19 @@ function installXhr(): void {
         this.addEventListener("timeout", onFail);
         this.addEventListener("loadend", onDone);
         meta.cleanup = cleanup;
+        openXhrs.add(meta);
+        sending = cleanup;
       }
     } catch {
       // bookkeeping failures must not prevent the request
     }
-    return originalSend.call(this, body);
+    try {
+      return originalSend.call(this, body);
+    } catch (error) {
+      // Never sent (wrong state): no loadend will follow. A second send() of a request in flight keeps the first.
+      sending?.();
+      throw error;
+    }
   };
 
   proto.open = patchedOpen as typeof proto.open;
@@ -527,7 +740,25 @@ function installXhr(): void {
     live = false;
     if (proto.open === (patchedOpen as typeof proto.open)) proto.open = originalOpen;
     if (proto.send === patchedSend) proto.send = originalSend;
+    // In-flight requests are given up like fetches: a stopped tracker records nothing.
+    for (const meta of openXhrs) meta.cleanup?.();
+    openXhrs.clear();
   });
+}
+
+/**
+ * Requests whose response has not fully arrived, so they are not in the store
+ * yet. Read-only. Without `traceId`: started outside any interaction (page
+ * load, polling, `runDetached`). A request sent before tracking began is
+ * unknown to the tracker and not listed.
+ */
+export function getOpenRequests(): { method: string; url: string; startedAt: number; traceId?: string }[] {
+  return [...openFetches, ...pendingFetches.map((p) => p.meta), ...openXhrs].map((m) => ({
+    method: m.method,
+    url: sanitizeUrl(m.rawUrl),
+    startedAt: m.start,
+    ...(m.traceId === undefined ? {} : { traceId: m.traceId }),
+  }));
 }
 
 /**
