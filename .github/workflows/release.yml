@@ -1,5 +1,5 @@
 # Release: publishes `performance-engine` (core/) to npm with provenance and attaches the extension zip
-# to a GitHub release. See CONTRIBUTING.md "Release process" for the one-time setup (npm trusted
+# to a GitHub release. See docs/DEVELOPMENT.md "Releasing" for the one-time setup (npm trusted
 # publishing, the `release` environment) and the steps before tagging.
 #
 # - Push a tag vX.Y.Z  -> verify, publish to npm, create the GitHub release.
@@ -96,4 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist-extension/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/CHANGELOG.md)."
+        run: |
+          awk -v v="${TAG#v}" '/^## \[/ { on = index($0, "[" v "]") > 0; next } on && !/^\[[^]]+\]: /' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" dist-extension/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

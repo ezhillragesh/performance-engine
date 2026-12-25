@@ -1,345 +1,238 @@
 # performance-engine
 
-[![npm version](https://img.shields.io/npm/v/performance-engine)](https://www.npmjs.com/package/performance-engine) [![CI](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ezhillragesh/performance-engine/actions/workflows/ci.yml) [![types](https://img.shields.io/npm/types/performance-engine)](https://www.npmjs.com/package/performance-engine) [![license](https://img.shields.io/npm/l/performance-engine)](https://github.com/ezhillragesh/performance-engine/blob/main/core/LICENSE)
+[![npm version](https://img.shields.io/npm/v/performance-engine)](https://www.npmjs.com/package/performance-engine) [![types](https://img.shields.io/npm/types/performance-engine)](https://www.npmjs.com/package/performance-engine) [![license](https://img.shields.io/npm/l/performance-engine)](https://github.com/ezhillragesh/performance-engine/blob/main/core/LICENSE)
 
-**Find out why a UI interaction was slow, not just that it was.** `performance-engine` links every
-click and keystroke to the renders, requests and main-thread work it caused, then explains the
-problem in plain language with the evidence behind it.
+**Find out which click made your React app slow, and why.** It links each interaction to the requests,
+long tasks and renders that followed, and explains the delay with measurements. No runtime dependencies.
 
-**[Live demo](https://ezhillragesh.github.io/performance-engine/)** · [DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension) · [API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) · [Changelog](https://github.com/ezhillragesh/performance-engine/blob/main/CHANGELOG.md) · [Why I built it](https://medium.com/@ezhillragesh/i-knew-what-rendered-i-wanted-to-know-which-click-caused-it-fe4c3f85dd6b)
+[Live demo](https://ezhillragesh.github.io/performance-engine/) · [API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) · [DevTools extension](https://github.com/ezhillragesh/performance-engine/blob/main/docs/EXTENSION.md) · [Changelog](https://github.com/ezhillragesh/performance-engine/blob/main/CHANGELOG.md)
 
-## What you get
+![Demo page: a click on Load invoices took 921 ms, because GET /api/invoices took 904 ms and four renders waited for it](https://raw.githubusercontent.com/ezhillragesh/performance-engine/main/docs/images/hero.png)
 
-An insight looks like this (the wording comes from the `network-blocking-render` rule; the numbers
-are an example):
+## Try it without installing
 
-> **GET /api/invoices took 900ms; 6 render(s) waited for its response.** (high, confidence 0.9)
->
-> **Cause:** Rendering of InvoiceTable depends on the response of /api/invoices, so the UI update is
-> delayed by the full request time.
->
-> **Fix:** Show pending/optimistic UI, cache or prefetch /api/invoices (stale-while-revalidate), or
-> split the response so InvoiceTable can render earlier.
->
-> **Evidence:** request duration 900 ms (threshold 500) · renders within 200 ms after the response: 6
-> (threshold 2), each linked to the events that produced it.
-
-Ten rules cover slow interactions, render bursts, keystroke render loops, wasted renders, slow
-components, state thrashing, network-blocked renders, long tasks and budgets. Alongside them:
-
-- **Core Web Vitals with attribution** (LCP, INP, CLS, FCP, TTFB). The INP interaction links to the
-  trace of what it rendered and fetched.
-- **Performance budgets** with pass / warn / fail results.
-- **A runtime accessibility audit** (WCAG 2.2), optional and only bundled if you import it.
-- **Zero runtime dependencies**, ESM, TypeScript types, tree-shakable (`sideEffects: false`).
-- **Framework-agnostic.** React gets automatic per-component render instrumentation; other
-  frameworks report renders with one call.
-- **Safe in SSR and production.** Nothing runs at import time, memory is bounded, `sampleRate`
-  limits it to a share of page loads, and instrumentation never throws into your app.
-
-Results come back through callbacks and getters in your code, or show up in the companion
-[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension):
-
-![The Perf Intelligence DevTools panel showing a "Network blocking render" insight with its cause, fix, confidence and evidence](https://raw.githubusercontent.com/ezhillragesh/performance-engine/main/docs/images/panel-insight.png)
-
-## Use it in 3 steps
-
-**1. Install**
+Start your dev server, then run this with your address:
 
 ```sh
-npm install performance-engine
+npx performance-engine http://localhost:5173
 ```
 
-**2. Start it before your app renders.** Create `src/perf.ts` and import it as the very first line of
-your entry file (`main.tsx` / `index.js`). Not using React? Leave out `instrumentReact()`.
+Your installed Chrome, Chromium or Edge opens the page with a temporary profile. Do the slow thing, press Enter
+in the terminal and read the report. Your code does not change. If the app needs a sign-in, sign in there; the
+profile is deleted at the end. You need Node 18 or later. Tested on macOS; Windows and Linux are untested.
 
-```ts
-// src/perf.ts
-import { initPerfEngine, instrumentReact } from "performance-engine";
-
-instrumentReact(); // React only: must run before react-dom loads
-initPerfEngine({
-  onInsights: (insights) => console.table(insights.map((i) => [i.severity, i.message])),
-});
-```
-
-```ts
-// src/main.tsx
-import "./perf"; // first line
-```
-
-**3. Use your app and read the results.** Click around. Within a couple of seconds each problem shows
-up in the console as one row, for example `high | GET /api/invoices took 900ms; 6 render(s) waited
-for its response`. For the full picture (traces, timeline, components, Web Vitals) install the free
-[Chrome DevTools extension](https://github.com/ezhillragesh/performance-engine#install-the-extension-any-site-no-code-changes)
-and open DevTools, then the **Perf Intelligence** tab. It connects to the engine automatically.
-
-That's all the setup. Everything below is optional: budgets, Web Vitals in code, custom rules,
-production sampling and the accessibility audit. Want to see it first? Open the
-[live demo](https://ezhillragesh.github.io/performance-engine/), which uses this package.
-
-**Contents:** [Install](#install) · [Quick start (details)](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Insights](#insights) · [Budgets](#budgets) · [Core Web Vitals](#core-web-vitals) · [Custom rules](#custom-rules) · [Accessibility audit](#accessibility-audit) · [DevTools extension](#devtools-extension) · [Browser support and overhead](#browser-support-and-overhead)
-
-## Install
+## Add it to your app
 
 ```sh
-npm install performance-engine
+npm install -D performance-engine
 ```
 
-Requires an ESM-aware bundler or Node 18+ (`import`, not `require`).
+```ts
+// First line of your browser entry file (src/main.tsx in Vite), above the React imports
+import "performance-engine/auto";
+```
 
-## Quick start
+For Next.js, put the import in `instrumentation-client.ts` in the project root (or in `src/`, if you use it).
 
-The 3 steps above, with the details.
+The [DevTools extension](https://github.com/ezhillragesh/performance-engine/blob/main/docs/EXTENSION.md) and
+coding agents can now read each session. The import runs only on localhost. Under the `production` export
+condition, which Vite, webpack and Turbopack apply to production builds, it resolves to an empty module. The
+package is ESM only.
 
-### React
+## Use it with a coding agent
 
-`instrumentReact()` must run **before `react-dom` is evaluated**: React connects to the DevTools
-hook when its module loads. Put the setup in its own module and import it first.
+Paste this into your `AGENTS.md` or `CLAUDE.md`, with your address. It needs nothing installed:
+
+```md
+## Slow UI
+- Measure before editing: run `npx -y performance-engine http://localhost:5173 --wait 60` and ask me to do the slow thing in the window that opens.
+- Read the notes in the report first. An empty report does not mean the page is fast.
+- Confirm the cause in the code, make one change, then run it again with the same interaction. It worked if that finding's `key` is gone or its delay is lower.
+```
+
+Without a terminal, the command stops after 60 seconds, or after `--wait <seconds>`. Other options:
+
+- `--json` prints the report as JSON.
+- `--headless` opens no window. Nobody clicks, so it covers loading the page only.
+- `--chrome <path>` picks the browser.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Report printed. This does not mean that the page is fast |
+| 1 | Error |
+| 2 | No report arrived |
+| 3 | No browser found |
+| 4 | Report printed, but a request was still pending |
+
+### MCP server
+
+With `performance-engine/auto` in the app, an agent can read your normal browser session. For Claude Code:
+
+```sh
+claude mcp add performance-engine -- npx -y performance-engine mcp
+```
+
+For other MCP clients:
+
+```json
+{
+  "mcpServers": {
+    "performance-engine": { "command": "npx", "args": ["-y", "performance-engine", "mcp"] }
+  }
+}
+```
+
+Reload your app, do the slow thing and ask the agent why it was slow. `get_performance_report` lists the
+findings, and `get_performance_finding` returns one of them as JSON. Both only read.
+
+The same report is available in a terminal and in the page. Start the command first, then reload the app and
+do the slow thing while it waits:
+
+```sh
+npx performance-engine report --wait 60
+```
+
+```js
+__PERF_ENGINE_GLOBAL__.report("markdown")        // browser console, or any tool that can run script
+```
+
+A page looks for a listener when it loads, tries again after 5, 15 and 60 seconds, and then stops until you
+reload. The failed requests show in the console. A strict `connect-src` policy must allow
+`http://127.0.0.1:4777`.
+
+### Read a report
+
+One finding, for a button that loads invoices from an endpoint with a 900 ms delay:
+
+```md
+## 1. critical: interaction-render-latency in `button#load-invoices`
+
+- Problem: First render after click on button#load-invoices took 919 ms.
+- Delay: 919 ms, confidence 0.87
+- Cause: The UI waited for /api/invoices?limit (902 ms) before Invoices could render.
+- Fix: Render optimistic/pending UI immediately, prefetch or cache /api/invoices?limit, or move the request off the critical path.
+- Evidence: Input to first render (from browser event time): 918.5 ms (threshold 50 ms); traced from the trigger, not matched by time; Request /api/invoices?limit finished before the first render: 902.4 ms
+- Timeline: `click button#load-invoices` → `GET /api/invoices?limit 902 ms` → `render Invoices` → `render InvoiceTable` → `render InvoiceRow x8`
+- Key: `interaction-render-latency|button#load-invoices|button#load-invoices`
+```
+
+- `key` stays the same after a reload, so you can compare before and after.
+- `notes` say what is missing, and `pending` lists requests that had not finished.
+- `score` is `null` when the data has a gap (`incomplete: true`) or when renders are not tracked. A page
+  without React says "No problems found in what was measured".
+
+The package includes a longer guide for agents, `node_modules/performance-engine/llms.txt`.
+
+## Manual setup
+
+Use this instead of `auto` to set budgets, handle results in code, sample production traffic or skip
+React. Install it as a normal dependency if it runs in production.
 
 ```ts
-// src/perf.ts
-import { initPerfEngine, instrumentReact } from "performance-engine";
+// src/perf.ts: import this file first in src/main.tsx, above the React imports
+import { explainInsight, initPerfEngine, instrumentReact } from "performance-engine";
 
-instrumentReact();
+instrumentReact(); // leave this out if you don't use React
 export const perf = initPerfEngine({
+  agent: import.meta.env.DEV, // off by default; import.meta.env is Vite's
   budgets: { interactionLatencyMs: 200 },
-  onInsights: (insights) => console.table(insights.map((i) => [i.severity, i.message])),
+  onInsights: (insights) => insights.forEach((insight) => console.log(explainInsight(insight))),
 });
 ```
 
-```tsx
-// src/main.tsx
-import "./perf"; // first import: before react / react-dom
-import { createRoot } from "react-dom/client";
-import { App } from "./App";
-
-createRoot(document.getElementById("root")!).render(<App />);
-```
-
-It coexists with the React DevTools extension (it chains the existing hook, or installs a
-compatible one and yields to React DevTools if that loads later). Render durations come from
-React's profiling fields, so they are real in development builds and 0 in production builds
-(render counts, wasted renders and causality still work; render insights without timings are capped at
-medium severity and say so, since their cost is unknown). With `debug: true` the session warns
-when React never registered, which almost always means the setup ran after `react-dom`.
-
-### Any framework or plain DOM
-
-```ts
-import { initPerfEngine, trackRender } from "performance-engine";
-
-const perf = initPerfEngine();
-
-// Optional: report renders yourself (Vue, Svelte, Lit, canvas, ...).
-trackRender("ProductGrid", durationMs, propsHash, prevPropsHash);
-
-// Read results whenever you like.
-const insights = perf.getInsights();
-const vitals = perf.getWebVitals();
-```
-
-### Name your own actions
-
-Clicks, key presses and form events open traces automatically. For work that starts elsewhere
-(a route change, a WebSocket message, a timer), name it so everything it causes is grouped:
-
-```ts
-import { startAction, trackAction } from "performance-engine";
-
-await trackAction("route:/inbox", () => router.navigate("/inbox"));
-
-const sync = startAction("ws:sync");
-socket.onmessage = (msg) => sync.run(() => store.apply(msg));
-// later
-sync.end();
-```
-
-Inside a live trace (called from a click handler), an action joins that trace and names it
-(`TraceSummary.action`); `{ newTrace: true }` splits it off. Action names are sent to DevTools
-as is, so never put user data in them.
-
-## How it works
-
-```
-trackers (UI events, fetch/XHR, React commits, long animation frames, Event Timing)
-  -> trace context stamps a traceId on every event at capture time
-  -> bounded event store (2000 events by default)
-  -> analysis every 2s, only when there is new data: rules see one trace at a time
-  -> insights { evidence[], confidence derived from evidence } + budgets + summary
-  -> your callbacks / getters, and the DevTools bridge while a panel is attached
-```
-
-Attribution is causal, not by time window: a trace stays active through the handler, its
-microtasks and the following frames, and a request started inside it re-activates it when the
-response arrives, so the renders caused by the response belong to the click that sent it.
-
-## Configuration
-
-`initPerfEngine(config?)` returns a session. It replaces any previous session.
-
-| Option | Default | What it does |
+| Option | Default | Purpose |
 | --- | --- | --- |
-| `trackEvents` | `true` | click, dblclick, input, change, keydown, submit, pointerdown (capture phase, passive) |
-| `trackNetwork` | `true` | fetch + XHR (browsers only; URLs are reduced to path + parameter names) |
-| `trackRenders` | `true` | accepts `instrumentReact()`, `<Profiler>` and `trackRender()` events |
-| `trackLongTasks` | `true` | Long Animation Frames with script attribution, Long Tasks as fallback |
-| `trackInteractions` | `true` | Event Timing (browser-measured interaction latency) |
-| `trackWebVitals` | `true` | LCP, INP, CLS, FCP, TTFB with attribution |
-| `sampleRate` | `1` | share of page loads that record anything (0..1) |
-| `maxEvents` | `2000` | store capacity (100..50 000); oldest events are trimmed |
-| `analysisIntervalMs` | `2000` | analysis tick (min 50) |
-| `budgets` | see below | partial `PerformanceBudgets` |
-| `customRules` | `[]` | extra `AnalysisRule`s (run before the budget rule) |
-| `replaceDefaultRules` | `false` | run only `customRules` |
-| `interactionWindowMs` | `300` | grouping window for events recorded without a trace |
-| `devtools` | `true` | DevTools bridge; `{ snapshotIntervalMs, maxEvents }` or `false` |
-| `onInsights` | none | called with the full insight list whenever it changes |
-| `debug` | `false` | console diagnostics |
+| `agent` | `false` | Send reports to the agent server; addresses on this machine only |
+| `budgets` | see below | Limits that decide what counts as slow |
+| `sampleRate` | `1` | Share of page loads to record; the others install nothing |
+| `maxEvents` | `2000` | Events kept in memory; the oldest go first |
+| `analysisIntervalMs` | `2000` | How often new events are analysed |
+| `customRules` | `[]` | Your own rules, next to the built-in ones |
+| `devtools` | `true` | Connection to the extension |
+| `onInsights` | none | Called with the full list when it changes |
 
-The session: `getInsights()`, `getTraces()`, `getSummary()`, `getWebVitals()`, `getEvents()`,
-`getSnapshot()` (JSON-safe, everything at once), `subscribe(listener)` (after each analysis tick
-with new data), `analyzeNow()`, `setBudgets()`, `pause()` / `resume()`, `clear()`, `stop()`, plus
-`sessionId`, `features` and `sampled`.
+Default budgets: interaction latency 200 ms (p75), long task 50 ms, component render 16 ms, 25 renders
+per interaction, request 1000 ms, 30% wasted renders. Renders per interaction counts re-renders in the busiest
+second and ignores first mounts. The
+[API reference](https://github.com/ezhillragesh/performance-engine/blob/main/docs/CORE_API.md) lists every
+option, including how to turn off each tracker.
 
-## Insights
+### Read results
 
-Every insight has a stable `id`, `issueType`, `severity` (low to critical), `source` (component,
-URL or element), `message`, `cause`, `possibleFix`, `impact.estimatedDelayMs`, the `traceId` it was
-derived from, and `evidence[]` (measurements, correlations, budget comparisons, each with event
-ids), from which `confidence` is computed. `explainInsight(insight)` renders one as a sentence.
+```ts
+perf.getReport();                     // the short report, as an object
+perf.getInsights();                   // every finding with its evidence and event ids
+perf.getWebVitals();                  // LCP, INP, CLS, FCP and TTFB with attribution
+perf.subscribe((snapshot) => { /* after each analysis with new data */ });
+```
 
-| issueType | Raised when |
+`formatReport(report)` returns Markdown. `analyzeEvents(events)` is pure, so it also runs in Node on
+exported events.
+
+### Name work that has no click
+
+Route changes, socket messages and timers do not open a trace by themselves:
+
+```ts
+import { trackAction } from "performance-engine";
+
+trackAction("open invoice", () => router.push("/invoices/42"));
+```
+
+Names appear in DevTools and in reports, so don't put user data in them.
+
+### Other frameworks
+
+Requests, input, long tasks and Web Vitals work without React. Report renders yourself with
+`trackRender("ProductGrid", durationMs)`.
+
+## What it finds
+
+| Rule | Reports |
 | --- | --- |
-| `interaction-render-latency` | the first render after an input took 50ms or more; names the blocking request or long tasks |
-| `slow-interaction` | browser-measured interaction latency exceeded the budget, split into input delay, processing and presentation |
-| `interaction-induced-render-burst` | one interaction re-rendered many components (grouped per instance and commit; mounts are not counted) |
-| `keystroke-render-loop` | typing into a text field re-renders a large part of the tree on every keystroke (not shortcuts or arrow keys on buttons) |
-| `network-blocking-render` | a slow response gated the renders that followed it |
-| `state-thrashing` | a component's own state flipped repeatedly within one trace |
-| `wasted-render` | re-renders with no prop, state or context change |
-| `slow-component` | a component's self render time exceeded the budget |
-| `long-task` | the main thread was blocked (with LoAF script attribution) |
-| `budget-exceeded` | a budget failed and no specific insight explains it |
+| `interaction-render-latency` | 50 ms or more between the input and the first render |
+| `slow-interaction` | Latency over budget, as measured by the browser |
+| `network-blocking-render` | Renders that waited for a request of 500 ms or more |
+| `long-task` | A blocked main thread |
+| `interaction-induced-render-burst` | One interaction re-rendering many components |
+| `keystroke-render-loop` | Typing that re-renders much of the tree, one finding per typing run |
+| `wasted-render` | Re-renders with no change in props, state or context |
+| `slow-component` | A component over its render budget |
+| `state-thrashing` | State set repeatedly in quick succession |
+| `budget-exceeded` | A failed budget that no other finding explains |
 
-## Budgets
+Confidence is calculated from the evidence. The suggested fix is the rule's standard advice with your
+component and URL filled in.
 
-| Budget | Default |
-| --- | --- |
-| `interactionLatencyMs` (p75) | 200 |
-| `longTaskMs` | 50 |
-| `componentRenderMs` | 16 |
-| `rendersPerInteraction` | 25 |
-| `networkRequestMs` | 1000 |
-| `wastedRenderPct` | 30 |
+There is also an accessibility audit, `runA11yAudit(document)`, with 89 rules. It is bundled only if you
+import it.
 
-`session.getSummary().budgets` reports each one as pass / warn (80% of the limit) / fail /
-no-data with the worst observed value and the number of violations. Change them at runtime with
-`session.setBudgets({ longTaskMs: 100 })`.
+## Limits
 
-## Core Web Vitals
+- Requests, the responses they return and the React updates an interaction schedules are followed to that
+  interaction. Other work that starts within 120 ms of its last activity is credited to it, so an unrelated
+  timer can be caught too. A longer `setTimeout` in your handler is missed unless it leads to a followed update.
+- Long tasks and browser latency entries are matched to interactions by time, and the evidence says so.
+- A streamed response keeps its interaction for 60 seconds. If you type while an answer streams, some renders
+  can be credited to the keystroke. Streams rebuilt by hand, such as `new Response(response.body)`, are not
+  followed.
+- React reports render times in development and profiling builds only. Production builds give counts, and
+  render findings are capped at medium severity.
+- Metrics that a browser does not support stay `null`. Chromium supports all of them.
 
-```ts
-import { rateWebVital } from "performance-engine";
+## Cost and privacy
 
-const v = perf.getWebVitals();
-// { lcp, lcpTarget, cls, inp, fcp, ttfb, interactions, attribution: { lcp, cls, inp } }
-rateWebVital("inp", v.inp); // "good" | "needs-improvement" | "poor" | null
+`initPerfEngine` with `instrumentReact` is 105 kB minified and 37 kB gzipped (0.5.0, esbuild). Recording and
+analysis run while the session is active, whether or not DevTools is open; snapshots are sent to DevTools only
+while a panel is open. Memory use is capped, and importing the main entry does nothing until you call it.
 
-// Typical RUM reporting: send the final values when the page is hidden.
-addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") navigator.sendBeacon("/rum", JSON.stringify(perf.getWebVitals()));
-});
-```
-
-Definitions follow `web-vitals` (CLS session windows, INP as the p98 interaction with bounded
-memory, values relative to `activationStart`). `attribution.inp.traceId` links the INP
-interaction to the engine's causal trace, so you can see what that interaction rendered and
-fetched. Vitals are page-lifetime values and are not reset by `clear()`. `startWebVitalsTracking()`
-is also usable on its own.
-
-## Custom rules
-
-Rules are pure functions over an analysis context grouped by trace. Use the context's `traces`,
-not the flat event list, and build insights with `createInsight` so ids stay stable:
-
-```ts
-import { createInsight, initPerfEngine, type AnalysisRule } from "performance-engine";
-
-const tooManyRequests: AnalysisRule = {
-  name: "too-many-requests",
-  run(context) {
-    return context.traces
-      .filter((trace) => trace.networkRequests.length > 10)
-      .map((trace) =>
-        createInsight({
-          issueType: "network-blocking-render",
-          category: "network",
-          severity: "medium",
-          source: trace.committedTrigger.target,
-          anchor: trace.trigger.eventId,
-          message: `${trace.networkRequests.length} requests for one interaction.`,
-          cause: "Requests are issued one per item.",
-          possibleFix: "Batch them into one request.",
-          evidence: [{ kind: "measurement", label: "Requests in trace", value: trace.networkRequests.length, unit: "count", weight: 0.6 }],
-          delayMs: 0,
-          traceId: trace.traceId,
-        }),
-      );
-  },
-};
-
-initPerfEngine({ customRules: [tooManyRequests] });
-```
-
-A rule that throws is isolated (the others still run). The pure analysis API (`analyzeEvents`,
-`buildAnalysisContext`, `computeSummary`, `buildTraceSummaries`, `evaluateBudgets`) also works
-offline, for example on an exported snapshot in Node or in tests.
-
-## Accessibility audit
-
-```ts
-import { runA11yAudit, runAxeAudit, mergeA11yReports } from "performance-engine";
-import axe from "axe-core"; // optional, your own dependency
-
-const own = runA11yAudit(document);              // synchronous, never throws
-const fromAxe = await runAxeAudit(axe, document); // never rejects
-const report = mergeA11yReports([own, fromAxe]);  // one finding per element and rule, WCAG 2.2 AA by default
-console.log(report.score, report.counts, report.findings);
-```
-
-`runA11yAudit` runs 89 built-in DOM rules. axe-core and the IBM Equal Access engine
-(`runIbmAudit(ace, ...)`) are not dependencies: you pass the engine in. `mergeA11yReports` folds
-any combination into one unified rule set, deduplicated by element. Findings carry rule ids, a
-CSS path and a redacted tag snippet, never form values or page text. The audit code is only
-bundled if you import it.
-
-## DevTools extension
-
-`initPerfEngine` starts a small bridge (`window.postMessage`) for the
-[DevTools extension](https://github.com/ezhillragesh/performance-engine/tree/main/extension). It
-announces the session and streams snapshots only while a DevTools panel is attached, so the page
-pays nothing when DevTools is closed. Pass `devtools: false` to disable it. The extension also
-works on pages that do not bundle the engine, by injecting its own copy; when both are present,
-the app's copy always wins.
-
-## Browser support and overhead
-
-- Chromium browsers get every signal. Elsewhere each tracker degrades on its own: without Long
-  Animation Frames it uses Long Tasks, and without Event Timing, LCP or layout-shift entries
-  those metrics stay `null`; nothing throws.
-- Memory is bounded: the event store (default 2000 events), trace records, interaction maps and
-  INP candidates all have fixed caps.
-- Work happens off the interaction path: capture is a few property reads per event, and analysis
-  runs on the tick, only when there is new data (about 11ms for 2000 events on a laptop).
-- Instrumentation never throws into your app: every hook is wrapped, and engine work is never
-  attributed to the user's trace.
-- Bundle size (minified / gzip, esbuild): `initPerfEngine` + `instrumentReact` about 74 / 25 kB;
-  the analysis API alone about 34 / 11 kB; the accessibility audit adds about 110 / 31 kB if used.
-- `sampleRate` keeps the cost at zero for page loads that are not sampled.
+There is no server and no telemetry. Form values, request bodies and query values are not recorded; URL paths,
+component names and short button labels are. Reports leave the labels out. An agent sends what it reads to its
+model provider. See
+[PRIVACY.md](https://github.com/ezhillragesh/performance-engine/blob/main/docs/PRIVACY.md).
 
 ## License
 
 [MIT](https://github.com/ezhillragesh/performance-engine/blob/main/core/LICENSE) © 2026 Ezhill Ragesh.
-The built-in accessibility rules are ported from BarrierBreak eslint-plugin-a11yinspect (MIT); see
+The accessibility rules are ported from BarrierBreak eslint-plugin-a11yinspect (MIT); see
 `dist/THIRD_PARTY_NOTICES.md`.

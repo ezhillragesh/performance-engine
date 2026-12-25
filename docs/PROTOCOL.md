@@ -1,4 +1,4 @@
-# Perf Engine ⇄ DevTools Protocol (v2)
+# performance-engine ⇄ DevTools protocol (v2)
 
 Single source of truth for data crossing the page / extension boundary.
 Types referenced here live in `core/types/events.ts` and `core/types/insights.ts`.
@@ -44,6 +44,7 @@ interface PerfSnapshot {
   summary: SessionSummary;
   budgets: PerformanceBudgets;
   vitals?: WebVitals;          // v0.4+: engine-measured Core Web Vitals (core/types/vitals.ts)
+  selfTime?: { totalMs: number; longestMs: number }; // v0.5+: the engine's own main-thread work
 }
 ```
 
@@ -53,9 +54,25 @@ All optional; older engines omit them and the panel treats them as absent.
 
 - `HELLO.config.trackWebVitals?: boolean`: the engine measures Web Vitals itself.
 - `PerfSnapshot.vitals?: WebVitals`: `{ lcp, lcpTarget, cls, inp, fcp, ttfb, interactions, attribution: { lcp?: { target, url?, startTime }, cls?: { target?, startTime, value }, inp?: { name, target, interactionId, startTime, inputDelay, processingMs, presentationDelay, traceId? } } }`. Same flat fields as the panel's collector vitals. The panel validates it (`validateEngineVitals` in `validate.js`: finite non-negative numbers, capped strings) and prefers it over its own collector in app / injected mode. `attribution.inp.traceId` links the INP interaction to its causal trace ("INP trace" on the Overview). Export bundles carry it as `vitals` (attribution included).
+- `PerfSnapshot.selfTime` is the engine's measured own work since the session started. Long-task and interaction events carry the overlapping part as `selfMs`; it is already taken out of their durations. Work in app callbacks and custom rules counts as the app's.
 - `UIEvent.eventType` may be `"action"`: a programmatic action recorded with `startAction()` / `trackAction()`; `target` is the action name. Traces it starts have `trigger.eventType: "action"`.
 - `UIEvent.editable?: boolean`: set on `keydown` / `input` / `change` at capture time from the element type only (text-like input, textarea, contenteditable, text role), never its value. The keystroke rule only fires on text-entry targets; events without the flag (older engines) fall back to an `input` / `textarea` tag in `target`.
 - `TraceSummary.action?: string` (≤ 80 chars): the first named action recorded in the trace. The Traces view shows it next to the trigger.
+
+### Additive fields in engine 0.5 (protocol stays v2)
+
+All optional; older engines omit them and the panel treats them as absent.
+
+- `NetworkEvent.responseStart?: number`: when the response headers arrived, on the same clock as `timestamp`. `fetch` only. The body may have streamed until `endTime`.
+- `NetworkEvent.error` is now one of `"aborted"`, `"timeout"`, `"network error"` or `"HTTP <status>"`. Older engines sent the browser's error text. An aborted request does not count as failed.
+- `NetworkEvent.progressive?: boolean`: the app read the body in chunks and rendered at least twice while they arrived, so the UI waited for the headers only.
+- `UIEvent.typingRun?: string`: text entry only. Shared by the keystrokes typed into one field without a pause over 2 s.
+- `Insight.metadata.typingRun?: string`, `keystrokeCount?: number` and `traceIds?: string[]`: a `keystroke-render-loop` insight covers a whole typing run, and lists every trace in it.
+- `Insight.metadata.impactEstimated?` and `renderCostUnknown?` are not new, but the panel now keeps them. The first means that the delay is estimated from counts, not measured.
+- Insight ids can be longer than 200 characters. The panel shortens an id over 500 characters to a digest, the same way everywhere it appears.
+- Unknown finite numbers and booleans on events, evidence and insights are kept (at most 20 per object), so an export made by an older panel does not lose them.
+
+The agent report does not use this protocol. See [ARCHITECTURE.md, "Agent reports"](./ARCHITECTURE.md#126-agent-reports).
 
 Legacy v1 messages (`INSIGHTS_UPDATE`, `EVENTS_UPDATE`) may still be accepted by the panel for backward compatibility but are no longer produced.
 
@@ -67,7 +84,7 @@ Legacy v1 messages (`INSIGHTS_UPDATE`, `EVENTS_UPDATE`) may still be accepted by
 |---------|---------|--------|
 | `PING` | – | page replies `HELLO` (used to detect "no engine on this page") |
 | `ATTACH` | – | a DevTools panel is open for this tab: bridge starts streaming `SNAPSHOT`s and replies with one immediately |
-| `DETACH` | – | last panel closed: bridge stops streaming (HELLO still answered). Zero overhead when DevTools is closed. |
+| `DETACH` | – | last panel closed: bridge stops streaming (HELLO still answered). Nothing is streamed while DevTools is closed; recording and analysis continue. |
 | `REQUEST_SNAPSHOT` | – | page replies `SNAPSHOT` immediately |
 | `CLEAR` | – | clears store + insights, replies `RESET` then `SNAPSHOT` |
 | `PAUSE` / `RESUME` | – | stops/starts recording (trackers stay installed, events dropped while paused) |
@@ -105,7 +122,7 @@ The panel works in three modes. `HELLO.config.mode` tells the panel which engine
 
 ### Handoff between two engine copies
 
-Every core copy registers `globalThis.__PERF_ENGINE_GLOBAL__ = { kind: "app" | "injected", sessionId, stop }` when a session starts. `initPerfEngine` stops a session registered by *another* copy before starting its own, so an app engine always replaces an injected one and only one bridge ever talks to the extension. The injected bundle does nothing if an `"app"` engine is already registered.
+Every core copy registers `globalThis.__PERF_ENGINE_GLOBAL__ = { kind: "app" | "injected", sessionId, stop, copy?, engineVersion?, report? }` when a session starts (`report(format?, options?)` since 0.5, for tools that evaluate script in the page). `initPerfEngine` stops a session registered by *another* copy before starting its own, so an app engine always replaces an injected one and only one bridge ever talks to the extension. The injected bundle does nothing if an `"app"` engine is already registered.
 
 ### Injection control (panel ⇄ background, port `devtools`; popup ⇄ background, runtime messages)
 

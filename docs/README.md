@@ -7,7 +7,8 @@ lists every document and which one is authoritative for what.
 
 | Document | What it covers |
 |----------|----------------|
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | The main design document: goals, components, data flow, the trace model, the analysis pipeline, confidence, budgets, memory and overhead, React instrumentation, the accessibility pipeline, extension internals, security and privacy, testing, extension points, limitations |
+| [COMPARISON.md](./COMPARISON.md) | When to use React Profiler, React Scan or Chrome DevTools MCP instead |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | The main design document: goals, components, data flow, the trace model, the analysis pipeline, confidence, budgets, memory and overhead, React instrumentation, the accessibility pipeline, agent reports, extension internals, security and privacy, testing, extension points, limitations |
 | [adr/](./adr/README.md) | Architecture Decision Records: why the key decisions were made, and what they cost |
 
 ## Contracts (authoritative, kept in sync with code)
@@ -24,18 +25,17 @@ lists every document and which one is authoritative for what.
 |----------|----------------|
 | [core/README.md](../core/README.md) | The npm package README |
 | [EXTENSION.md](./EXTENSION.md) | Extension user guide: install, the three modes, site access, the toolbar popup, panel views, troubleshooting, developing the extension |
-| [PRIVACY.md](./PRIVACY.md) | Extension privacy policy: what it reads, what it stores and for how long, what never leaves the browser, why each permission is needed |
+| [PRIVACY.md](./PRIVACY.md) | What the extension and the package read and store, what can leave your machine, why each permission is needed |
 | [demo/README.md](../demo/README.md) | The demo: scenarios, mock API transports, static hosting, end-to-end tests |
 
 ## Project
 
 | Document | What it covers |
 |----------|----------------|
-| [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, gates, conventions, recipes (rules, a11y rules, panel views, demo scenarios), commits, release process |
+| [DEVELOPMENT.md](./DEVELOPMENT.md) | Setup, checks, upgrading the accessibility engines, releasing |
 | [AGENTS.md](../AGENTS.md) | Condensed invariants and commands, also used as the brief for coding agents |
 | [CHANGELOG.md](../CHANGELOG.md) | Release history |
 | [SECURITY.md](../SECURITY.md) | Supported versions, private reporting, threat model |
-| [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 |
 | [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Licences of the accessibility engines the audit builds on |
 
 When code and a document disagree, the contracts above win. Fix the document in the same change.

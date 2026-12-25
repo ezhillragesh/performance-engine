@@ -12,7 +12,7 @@ body:
       label: Area
       options:
         - core (npm package performance-engine)
-        - extension (Perf Intelligence DevTools)
+        - extension (performance-engine DevTools)
         - demo
         - accessibility audit
         - docs
@@ -38,7 +38,7 @@ body:
     id: repro
     attributes:
       label: Steps to reproduce
-      description: A minimal page, a demo Scenario Lab card, or a code snippet.
+      description: A minimal page, a problem on the demo page, or a code snippet.
     validations:
       required: true
   - type: input
@@ -46,7 +46,7 @@ body:
     attributes:
       label: Versions
       description: performance-engine version, extension version, Chrome version, React version (if any)
-      placeholder: "performance-engine 0.4.0, extension 0.4.0, Chrome 131, React 19.2"
+      placeholder: "performance-engine 0.5.0, extension 0.5.0, Chrome 143, React 19.3"
     validations:
       required: true
   - type: textarea

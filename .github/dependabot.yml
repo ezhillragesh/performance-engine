@@ -16,7 +16,7 @@ updates:
       dev-dependencies:
         patterns: ["*"]
     ignore:
-      # Vendored accessibility engines: upgrade by hand (CONTRIBUTING.md, "Upgrading an accessibility engine").
+      # Vendored accessibility engines: upgrade by hand (docs/DEVELOPMENT.md, "Upgrading an accessibility engine").
       - dependency-name: axe-core
       - dependency-name: accessibility-checker-engine
       # vitest 5 dropped `bench`.

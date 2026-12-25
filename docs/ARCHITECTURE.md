@@ -1,7 +1,7 @@
 # Architecture
 
 This is the main architecture document for **performance-engine** (the `core/` npm package), the
-**Perf Intelligence DevTools** Chrome extension (`extension/`) and the **demo** app (`demo/`). It
+**performance-engine DevTools** Chrome extension (`extension/`) and the **demo** app (`demo/`). It
 describes the code as it is. When this document and a contract disagree, the contract wins and this
 document has a bug:
 
@@ -55,8 +55,8 @@ The system answers questions that raw profilers leave to the developer:
 | Be trustworthy | Confidence is computed from evidence, and every rule has positive and negative tests. The demo has a Healthy control that must produce zero insights |
 | Never harm the host app | Instrumentation never throws into the page, and the engine's own bookkeeping errors never reach the app's `fetch`/XHR callers or `window.onerror`. Memory is bounded, nothing streams while DevTools is closed, `sampleRate` lets an unsampled page load install nothing, everything is a no-op under SSR or Node, and two engine copies on one page coordinate ([§9](#9-memory-and-overhead-budgets)) |
 | Work on any site | Three engine modes: the app bundles the engine, the extension injects it per site, or a DevTools-only layer runs with no engine at all ([§12.3](#123-engine-modes-and-handoff)) |
-| Keep data on the user's machine, without PII | No backend. URLs keep query parameter names only, form values are never read, and audit findings carry only a redacted element description ([§13](#13-security-and-privacy-model)) |
-| Make contributions easy | The extension has no build step. Contracts live in a few files, and adding a rule takes one registry entry plus tests ([§15](#15-extension-points)) |
+| Keep data on the user's machine | No backend. URLs keep query parameter names only, form values are never read, and audit findings carry only a redacted element description. Agent reports are off by default and go to a process on the same machine ([§13](#13-security-and-privacy-model)) |
+| Stay easy to change | The extension has no build step. Contracts live in a few files, and adding a rule takes one registry entry plus tests ([§15](#15-extension-points)) |
 
 **Non-goals**
 
@@ -83,8 +83,12 @@ flowchart LR
   sw["Service worker<br/>per-tab state"]
   popup["Toolbar popup<br/>site status and access"]
   subgraph DT["Chrome DevTools"]
-    panel["Perf Intelligence panel"]
+    panel["performance-engine panel"]
   end
+  hub["performance-engine mcp / report<br/>127.0.0.1:4777"]
+  agent(["Coding agent"])
+  eng -. "report, only if agent is on" .-> hub
+  hub -. "MCP over stdio, or text" .-> agent
   npm -. "import + initPerfEngine()" .-> app
   eng -- "window.postMessage" --> cs
   cs -- "runtime.sendMessage" --> sw
@@ -123,9 +127,14 @@ core/
 ├─ trace/traceContext.ts       causal trace model (active trace, pinning, async hand-off, runDetached)
 ├─ trace/actions.ts            user actions: startAction / trackAction name traces for non-DOM work
 ├─ react/instrumentReact.ts    automatic React fiber instrumentation, RDT-compatible hook
+├─ react/laneTraces.ts         links updates that commit late to the trace that scheduled them
 ├─ logger/store.ts             bounded, timestamp-ordered event store (pause, drop counters)
 ├─ analyzer/                   context · rules/* · engine (merge) · budgets · summary · traces · explain
+├─ report/                     agent report: createReport, formatReport, text cleaning, loopback check
 ├─ bridge/devtoolsBridge.ts    page side of the DevTools protocol
+├─ bridge/agentClient.ts       posts reports to the local hub, one way
+├─ auto.ts, auto.noop.ts       performance-engine/auto: setup in one import, empty in production
+├─ node/                       CLI, browser launcher, local hub and MCP server (Node only, never in a browser bundle)
 ├─ runtime/engineGlobal.ts     cross-copy registry for the app/injected handoff
 ├─ a11y/                       accessibility audit: built-in rules, IBM and axe adapters, unified catalog, merge
 ├─ inject/                     entry points of the extension bundles
@@ -136,24 +145,26 @@ core/
 | Component | Responsibility | Key invariant |
 |-----------|----------------|---------------|
 | Trackers (`tracker/*`) | Turn DOM events, `fetch`/XHR, React commits, Long Animation Frames and Event Timing entries into `TrackedEvent`s | Read the active `traceId` when the event is created. Never throw into the page |
-| Trace context (`trace/traceContext.ts`) | Decide which trace is active at any moment | Traces are never inferred later from timestamps ([ADR 0001](./adr/0001-stamp-trace-at-capture.md)) |
+| Trace context (`trace/traceContext.ts`) | Decide which trace is active at any moment | Events are stamped at capture and never re-tagged. Long tasks and Event Timing entries are matched by time when the browser reports them ([ADR 0010](./adr/0010-attribution-window-and-time-matching.md)) |
 | User actions (`trace/actions.ts`) | `startAction(name, { newTrace })` and `trackAction(name, fn)` open or join a trace for work that has no DOM event (route changes, socket messages, timers). The trace summary carries `action`, and the action is recorded as a UI event with `eventType: "action"` | Recorded only while a sampled session runs. Otherwise the handle just runs the code |
 | Web Vitals tracker (`tracker/webVitals.ts`) | LCP, INP, CLS, FCP and TTFB with attribution: the LCP element and URL, the largest CLS shift, the INP phases and the `traceId` of the INP interaction's causal trace. Exposed as `session.getWebVitals()` and as snapshot `vitals` | Lives outside the store and for the page's lifetime (not reset by `clear()`) |
 | Store (`logger/store.ts`) | Hold the most recent events in timestamp order | Bounded (clamped to 100–50,000). Events are never mutated after they are pushed, and events with a non-finite timestamp are rejected. A stale (stopped) session must never touch the shared store ([ADR 0003](./adr/0003-bounded-in-memory-store.md)) |
 | Analyzer (`analyzer/*`) | A pure function from events to insights, budgets, a summary and trace summaries | Rules scope to a trace. Confidence comes from evidence ([ADR 0002](./adr/0002-evidence-based-confidence.md)) |
 | Session (`session.ts`) | Wire trackers, the analysis tick, subscribers, budgets, sampling and the bridge | Getters may re-analyse but never notify subscribers synchronously. A stopped session's handle can no longer clear or pause the live one |
 | Bridge (`bridge/devtoolsBridge.ts`) | Speak the page side of [`PROTOCOL.md`](./PROTOCOL.md) | Streams only while a panel is attached ([ADR 0005](./adr/0005-attach-gated-streaming.md)) |
+| Agent report (`report/*`, `bridge/agentClient.ts`, `node/*`) | Reduce a snapshot to a short report and hand it to a coding agent ([§12.6](#126-agent-reports)) | Off by default, loopback only, one way, never throws into the page ([ADR 0011](./adr/0011-agent-reports-over-loopback.md)) |
 | Engine registry (`runtime/engineGlobal.ts`) | Coordinate two copies of core on one page | The app engine wins ([ADR 0008](./adr/0008-engine-modes-and-app-wins-handoff.md)) |
 | React instrumentation (`react/instrumentReact.ts`) | Record per-instance renders from React commits | Stays compatible with React DevTools ([ADR 0004](./adr/0004-rdt-compatible-react-hook.md)) |
 | Accessibility audit (`a11y/*`) | Audit the live DOM and merge three engines into one rule set | No PII. Engines are never named in the UI ([ADR 0007](./adr/0007-unified-a11y-rule-set.md)) |
 
-`core/index.ts` re-exports only named, side-effect-free API (`package.json` sets `"sideEffects": false`).
-Importing the package does nothing by itself, and bundlers keep only what is used. Measured by
-`npm run check:package` with esbuild (minified / gzip): `analyzeEvents` only 34.0 / 11.2 kB,
-`initPerfEngine` + `instrumentReact` 73.8 / 25.2 kB, `runA11yAudit` 110.5 / 30.6 kB, bare import 0.
+`core/index.ts` re-exports only named, side-effect-free API, so importing the main entry does nothing by
+itself and bundlers keep only what is used. `performance-engine/auto` is the exception: importing it starts the
+engine on localhost, so `package.json` lists `./dist/auto.js` under `sideEffects`. `npm run check:package`
+prints the current bundle sizes. In 0.5.0 (minified / gzip):
+`initPerfEngine` + `instrumentReact` 104.7 / 37.0 kB, `runA11yAudit` 113.1 / 31.1 kB, bare import 0.
 
 **The npm package** is ESM-only (MIT, Node 18 or later for consumers) and ships `dist/`, `README.md` and
-`LICENSE`. `npm run build` cleans `dist/` and copies `THIRD_PARTY_NOTICES.md` into it. `prepack` builds,
+`LICENSE`. Its `bin` is `performance-engine` (`dist/node/cli.js`). `npm run build` cleans `dist/` and copies `THIRD_PARTY_NOTICES.md` into it. `prepack` builds,
 and `prepublishOnly` runs the typecheck, the tests and `check:package`. `check:package` packs the
 tarball and installs it like a consumer would: import in Node without a DOM; `tsc` under the `bundler`,
 `node16` and `nodenext` resolution modes; esbuild tree-shaking.
@@ -179,7 +190,7 @@ tarball and installs it like a consumer would: import in Node without a DOM; `ts
 |-----------|---------|----------------|
 | Relay content script | `contentScript.js` (classic, top frame, `document_start`) | Forwards `source: "perf-engine"` page messages to the service worker and panel commands back to the page. Detaches the page when orphaned by an extension reload |
 | Service worker | `background.js` | Routes messages by `tabId`, keeps per-tab state (in memory and in `chrome.storage.session`), gates streaming with ATTACH/DETACH, registers and unregisters per-site injection |
-| DevTools page | `devtools/devtools.{html,js}` | Creates the "Perf Intelligence" panel |
+| DevTools page | `devtools/devtools.{html,js}` | Creates the "performance-engine" panel |
 | Panel shell | `devtools/panel/main.js`, `state.js`, `connection.js` | View registry (`VIEWS`), toolbar, store, port connection with auto-reconnect, mode detection, first-run Getting-started guide (`?`) |
 | Validation | `devtools/panel/validate.js` | Caps and drops malformed page payloads. Kept in sync with `core/types` |
 | Views | `devtools/panel/views/*.js` | Overview, Insights, Timeline, Traces, Components, Network, Accessibility, plus the Budgets and Site access UI |
@@ -187,18 +198,18 @@ tarball and installs it like a consumer would: import in Node without a DOM; `ts
 | DevTools-only layer | `devtools/panel/devtoolsLayer/*` | HAR network events, a passive `PerformanceObserver` collector, synthetic snapshots analysed with `perf-analyzer.mjs` |
 | Toolbar popup | `popup/popup.{html,js,css}` (classic script, no extra permissions) | Per-site status, version, React detection, score and counts, and Enable / Disable / Remove access for the current site |
 | Preview harness | `dev/preview.html`, `popup-preview.html`, `mock-chrome.js`, `mock-popup.js`, `fixture.js`, `a11y-fixture.html` | Runs the real panel and popup in a normal tab with mocked `chrome.*` APIs and generated data. Not packaged |
-| Packaging | `scripts/package-extension.mjs` (repo root) | Verifies every path referenced by the manifest and the HTML pages, then writes `dist-extension/perf-intelligence-devtools-<version>.zip` without `dev/` |
+| Packaging | `scripts/package-extension.mjs` (repo root) | Verifies every path referenced by the manifest and the HTML pages, then writes `dist-extension/performance-engine-devtools-<version>.zip` without `dev/` |
 
 ### 3.4 Demo (`demo/`)
 
 | Area | Purpose |
 |------|---------|
 | `src/perf.ts` | Engine bootstrap, the first import of `main.tsx`, so `instrumentReact()` runs before `react-dom` loads. Imports `performance-engine` (aliased to `../core/index.ts`) |
-| Workspace tab (`src/workspace/`) | A realistic inbox and task UI. This is the well-behaved control surface and must stay free of jank. Pages stay mounted, and navigation is wrapped in `trackAction('Open …', { newTrace: true })` |
-| Scenario Lab (`src/scenarios/`) | One card per issue type, each with a **Fixed version** that must not produce it, plus a Healthy control that must produce zero insights and an Accessibility card. Deliberate problems live only here and are marked `INTENTIONAL` |
-| Mock API (`mock/api.ts`) | One deterministic handler for `api/messages`, `api/invoices`, `api/slow?ms=` and `api/error`, with two transports. In dev it is Vite middleware (`server/mockApi.ts`). The production build ships a Service Worker (`dist/mock-api-sw.js`, built from `mock/sw.ts`) that `src/lib/api.ts` registers before the first render. Either way the page makes real `fetch`/XHR requests with real Resource Timing |
+| Live bench (`src/home/`, `src/scenarios/`, `src/diagnosis/`) | One page. Pick a problem, trigger it and read the diagnosis, which is the engine's own output. One scenario per issue type, each with a **Fixed version** that must not produce it, plus a Healthy control that must produce zero insights and an Accessibility scenario. Deliberate problems live only in `src/scenarios/` and are marked `INTENTIONAL` |
+| Workspace (`src/workspace/`, `#workspace`) | A realistic inbox and task UI, kept as the well-behaved control surface. It must stay free of jank |
+| Mock API (`mock/api.ts`) | One deterministic handler for `api/messages`, `api/invoices`, `api/slow?ms=` and `api/error`, with two transports. In dev it is Vite middleware (`server/mockApi.ts`). The production build ships a Service Worker (`dist/mock-api-sw.js`, built from `mock/sw.ts`) that `src/lib/api.ts` registers before the first render. Either way the page makes real `fetch`/XHR requests with real Resource Timing. Where a Service Worker is not available, `src/lib/mockFetch.ts` answers inside the page |
 | Production build | React's profiling build (`react-dom/profiling`), so render durations are real, and esbuild `keepNames`, so component names stay readable. `DEMO_REACT_PROFILING=0` ships plain production React. `DEMO_BASE` sets the base path (for example, GitHub Pages). `vite preview` behaves like a static host |
-| End-to-end tests (`e2e/`, `playwright.config.ts`) | `npm run e2e` (Playwright, Chromium): every scenario and its fixed version, the Workspace, tabs and console checks, against both the dev server and the production build. Starts its own servers on ports 5175 and 5176 |
+| End-to-end tests (`e2e/`, `playwright.config.ts`) | `npm run e2e` (Playwright, Chromium): every scenario and its fixed version, the Workspace and console checks, against both the dev server and the production build. Starts its own servers on ports 5175 and 5176 |
 
 ## 4. End-to-end data flow
 
@@ -211,6 +222,7 @@ trackers (ui / network / render / longtask+LoAF / event-timing / actions)
   -> session (core/session.ts) -> devtoolsBridge (postMessage, only while a panel is ATTACHed)
      (+ web-vitals tracker -> snapshot.vitals, outside the store, for the page's lifetime)
   -> contentScript.js -> background.js (per-tab state, chrome.storage.session) -> panel
+  -> createReport -> page global report(), and agentClient -> 127.0.0.1 hub -> MCP / CLI (only with agent on)
 ```
 
 A click that triggers a request, which in turn re-renders a table:
@@ -234,7 +246,7 @@ sequenceDiagram
   U->>TR: click, capture-phase listener
   TR->>TC: trigger opens trace t1
   TR->>ST: ui event stamped t1
-  Note over TC: t1 is pinned until the handler task ends,<br/>then expires after 120 ms idle or a 2 s cap
+  Note over TC: t1 is pinned until the handler task ends,<br/>then expires after 120 ms idle or a 2 s cap,<br/>not counting blocked time
   TR->>ST: fetch starts, the request remembers t1
   TR->>TC: response arrives, t1 re-activated for the continuation
   TR->>ST: network and render events stamped t1
@@ -262,7 +274,18 @@ the **full** insight list, never a "fresh" subset.
 
 ## 5. Trace model and causality
 
-A **trace** is one user gesture and everything it caused ([ADR 0001](./adr/0001-stamp-trace-at-capture.md)).
+A **trace** is one user gesture and the work attributed to it
+([ADR 0001](./adr/0001-stamp-trace-at-capture.md), [ADR 0010](./adr/0010-attribution-window-and-time-matching.md)).
+Some of that attribution is explicit and some is based on time:
+
+| Link | Kind |
+|------|------|
+| `fetch`/XHR request to the interaction that started it, and the response back to it | Explicit: the request carries the trace id |
+| Work after `json()`, or after each chunk of a streamed response | Explicit, for up to 60 s after the request started (`BODY_TRACE_MAX_MS`) |
+| A React update that commits later, such as a transition or a chunk of a streamed answer | Explicit: matched through React's pending lanes to the trace that scheduled it |
+| `runInTrace`, `startAction`, `trackAction` | Explicit: named in code |
+| Any other render, request or timer | By time: it joins the trace that is live when it starts, at most 120 ms after that trace's last work. An unrelated timer in that window is included |
+| Long tasks and Event Timing entries | By time: the browser reports them afterwards, and the engine finds the trace that was active. The evidence says so |
 
 ```
 pointerdown ─┐ (a click within 500 ms joins the same trace)
@@ -278,10 +301,11 @@ response arrives ─► trace re-activated for the continuation ─► renders s
 |------|----------------------------------------|
 | Tag at capture | Every event reads `getActiveTraceId()` when it is created. Analysis never mutates or re-tags events. The time-window fallback (`DEFAULT_INTERACTION_WINDOW_MS` = 300) applies only to untagged legacy events, and each untagged event joins at most one window |
 | Triggers | `click`, `dblclick`, `keydown`, `input`, `change`, `submit`, `pointerdown` (`TRIGGER_EVENT_TYPES`), plus user actions (UI events with `eventType: "action"`) |
-| Gesture joining | `keydown→input`, `click→change/submit`, `click/pointerdown→dblclick` and `keydown→click` (Enter/Space) join within `GESTURE_JOIN_MS` = 50 ms. `pointerdown→click` joins within `POINTER_JOIN_MS` = 500 ms |
-| Idle expiry | `TRACE_IDLE_MS` = 120 ms without attributed work, or `TRACE_MAX_SEGMENT_MS` = 2000 ms per active segment. Expiry is evaluated lazily against the clock |
+| Gesture joining | `keydown→input`, `click→change/submit`, `click/pointerdown→dblclick` and `keydown→click` (Enter/Space) join within `GESTURE_JOIN_MS` = 50 ms. When a click also commits a field that was being typed in, the click is the trigger. `pointerdown→click` joins within `POINTER_JOIN_MS` = 500 ms |
+| Idle expiry | `TRACE_IDLE_MS` = 120 ms without attributed work, or `TRACE_MAX_SEGMENT_MS` = 2000 ms per active segment. Time during which the main thread is blocked does not count towards either: a probe timer that could not run shows that the thread was busy. A render of 300 ms therefore keeps its trace. In hidden tabs browsers slow timers, so expiry is less precise |
 | Slow handlers keep their trace | The trace is **pinned** until a zero-delay timer fires after the triggering task, so 300 ms of synchronous work before `setState` does not expire the trace before the render it causes |
-| Async hand-off | `fetch`/XHR capture the `traceId` at request start and re-activate it when the response arrives. If a *newer* interaction is live, the response only borrows its trace for the synchronous continuation, then restores the live one |
+| Async hand-off | `fetch`/XHR capture the `traceId` at request start and re-activate it when the response arrives. If a *newer* interaction is live, the response only borrows its trace for the synchronous continuation, then restores the live one. Body readers and stream readers re-activate it again, also through `clone()`, `tee()` and `pipeThrough()`, for 60 s after the request started. Native consumers such as `new Response(response.body)` are not followed |
+| Late React commits | `react/laneTraces.ts` notes which lanes became pending while a trace was live. A commit that clears a noted lane belongs to that trace, even if the trace has ended |
 | Detached work | `runDetached(fn)` hides the active trace while `fn` and the microtasks it schedules run. Engine and tooling work (tick notifications) uses it |
 | Explicit attribution | `runInTrace(traceId, fn)` attributes work to a known trace |
 | User actions | `startAction(name, { newTrace })` / `trackAction(name, fn)` (`trace/actions.ts`) open a trace for non-DOM work, or join the active one unless `newTrace: true`. Work inside the action is stamped like a gesture's, and the trace summary carries `action` |
@@ -341,10 +365,10 @@ Rules scope to a trace (`context.traces`), never to the global `context.events`.
 
 | # | Rule (`IssueType`) | Category | Detects | Key threshold |
 |---|--------------------|----------|---------|---------------|
-| 1 | `keystroke-render-loop` | rendering | Typing that causes many renders per keystroke | ≥ 3 renders within 120 ms of the keystroke. Runs before the render-burst rule, so a keystroke is reported once, as the more specific insight |
+| 1 | `keystroke-render-loop` | rendering | Typing that causes many renders per keystroke | ≥ 3 renders within 120 ms of the keystroke. Keystrokes in one field without a pause over 2 s are one insight (`typingRun`, `keystrokeCount`, `traceIds`). Runs before the render-burst rule, so a keystroke is reported once, as the more specific insight |
 | 2 | `interaction-induced-render-burst` | rendering | A click cascading through many components | ≥ 6 renders within 160 ms |
 | 3 | `interaction-render-latency` | interaction | Slow time from trigger to first render (synchronous work or a blocking request) | ≥ 50 ms |
-| 4 | `network-blocking-render` | network | UI waiting on a slow request | Request ≥ 500 ms, and ≥ 2 renders within 200 ms **after** the response |
+| 4 | `network-blocking-render` | network | UI waiting on a slow request | Request ≥ 500 ms, and ≥ 2 renders within 200 ms **after** the response. For a streamed answer that rendered as it arrived (`progressive`), only the time to the headers counts |
 | 5 | `state-thrashing` | rendering | State flipping back and forth | ≥ 4 commits from one cause, with gaps ≤ 80 ms |
 | 6 | `wasted-render` | rendering | Re-renders with no input change | ≥ 3 wasted renders of one instance |
 | 7 | `slow-interaction` | interaction | Browser-measured latency over budget | `interactionLatencyMs` budget |
@@ -381,7 +405,7 @@ Every `Insight` (`core/types/insights.ts`) has the following fields
 | `interactionLatencyMs` | 200 ms | p75 of Event Timing samples (INP-style) |
 | `longTaskMs` | 50 ms | Longest blocking main-thread task |
 | `componentRenderMs` | 16 ms | Slowest single render, self time |
-| `rendersPerInteraction` | 25 | Most renders in one trace |
+| `rendersPerInteraction` | 25 | Most re-renders of one trace within one second. First mounts are not counted |
 | `networkRequestMs` | 1000 ms | Slowest request |
 | `wastedRenderPct` | 30 % | Share of renders that were wasted (needs at least 20 samples) |
 
@@ -398,7 +422,7 @@ total, so many minor insights cannot zero the score. The grade is **good** at 90
 
 | Resource | Bound | Where |
 |----------|-------|-------|
-| Event store | 2000 events by default (`maxEvents`, clamped to 100–50,000; a non-finite value falls back to the default). When full, the oldest 25 % are dropped at once to amortise the cost. Trimmed and paused-drop counts are reported as `droppedEvents` | `logger/store.ts` ([ADR 0003](./adr/0003-bounded-in-memory-store.md)) |
+| Event store | 2000 events by default (`maxEvents`, clamped to 100–50,000; a non-finite value falls back to the default). When full, the oldest 25 % are dropped at once to amortise the cost, except the event that opened a trace which is still in the store. Trimmed and paused-drop counts are reported as `droppedEvents` | `logger/store.ts` ([ADR 0003](./adr/0003-bounded-in-memory-store.md)) |
 | Sampling | `sampleRate` (0 to 1, decided once per `initPerfEngine` call). An unsampled session installs no listeners, observers or patches, records nothing and reports `sampled: false` | `session.ts` |
 | Trace records | Last 64 | `trace/traceContext.ts` |
 | Snapshot | 1500 most recent events, 100 most recent traces, 200 render spans per trace | `session.ts`, `analyzer/traces.ts` |
@@ -422,10 +446,8 @@ total, so many minor insights cannot zero the score. The grade is **good** at 90
 260 ms), context build, summary, trace summaries, a React commit walk over 5000 fibers (about 4 ms)
 and store throughput.
 
-**Size.** The npm tarball holds 193 files (about 461 kB packed). What an app ships depends on what it
-imports, as measured by `check:package` ([§3.1](#31-core-core)). Generated extension bundles are
-printed by `build:extension` (for example `perf-engine.inject.js` about 68 KiB and
-`perf-analyzer.mjs` about 40 KiB).
+**Size.** The 0.5.0 tarball holds 246 files (about 653 kB packed). `check:package` prints its size and what common imports cost in an app
+([§3.1](#31-core-core)). `build:extension` prints the size of each generated extension bundle.
 
 ## 10. React instrumentation and React DevTools coexistence
 
@@ -442,7 +464,7 @@ For each component that actually rendered in a commit, it records:
 | `wasted` | Re-rendered with no prop, state or context change, only because its parent rendered |
 | `parentComponent` | Nearest composite ancestor |
 
-The walk skips bailed-out subtrees, honours `ignore` patterns (the demo ignores `EngineStatus` to
+The walk skips bailed-out subtrees, honours `ignore` patterns (the demo ignores its own diagnosis UI to
 avoid a feedback loop) and swallows every error. It must run **before `react-dom` loads**, because
 React registers with the hook when it is first evaluated. Alternatives are `createProfilerOnRender()`
 for `<Profiler onRender>` and manual `trackRender()`.
@@ -463,13 +485,13 @@ for `<Profiler onRender>` and manual `trackRender()`.
   the registered session records renders (`isOwnerCopy`). Renders are never double counted.
 - `core/tests/rdtCoexistence.test.ts` checks this against the real `react-devtools-core` backend.
 - `getReactInstrumentationStatus()` returns `"not-installed"`, `"waiting"` or `"active"`. HELLO
+  `config.react` becomes true only once a renderer registered or a commit was observed.
 
 **Production builds.** Plain production React reports no render durations, so renders are recorded
 with `durationMs` 0. Render counts, wasted flags and causality still work, `slow-component` cannot
 fire, and render-based insights are capped and marked `renderCostUnknown` ([§6](#6-analysis-pipeline-and-rule-contract)).
 The panel shows a production-React note in Components and on the Overview. React's profiling build
 (`react-dom/profiling`), which the demo's production build uses, reports real durations.
-  `config.react` becomes true only once a renderer registered or a commit was observed.
 
 ## 11. Accessibility audit pipeline
 
@@ -572,9 +594,9 @@ An MV3 service worker can die at any time. `background.js`:
 - resets a tab's state on navigation (`status: "loading"` with a URL change), on a new `sessionId` in
   HELLO, and when the tab closes;
 - sends DETACH when a SNAPSHOT arrives for a tab with no connected panel (a stream orphaned by a
-- never keeps full URLs with query strings in session storage.
   service-worker restart). An orphaned content script (after an extension reload or update) posts
-  DETACH to the page itself.
+  DETACH to the page itself;
+- never keeps full URLs with query strings in session storage.
 
 The panel reconnects its port automatically and re-sends `DEVTOOLS_INIT`.
 
@@ -605,7 +627,7 @@ trace. Pages where extensions cannot run (the Chrome Web Store, `chrome://` page
 Reload button.
 
 **Handoff** ([ADR 0008](./adr/0008-engine-modes-and-app-wins-handoff.md)): every core copy registers
-on `globalThis.__PERF_ENGINE_GLOBAL__ = { kind, sessionId, stop, copy, engineVersion }`.
+on `globalThis.__PERF_ENGINE_GLOBAL__ = { kind, sessionId, stop, copy, engineVersion, report }`.
 `initPerfEngine` stops a session registered by *another* copy first. Stopping uninstalls that copy
 completely: listeners, observers, the bridge, and the `fetch`/XHR patches, which become pass-throughs
 when a later wrapper prevents unhooking. The injected bundle does nothing if an `"app"` engine is
@@ -652,6 +674,37 @@ React detection, score and counts, with Enable, Disable and Remove access.
 `dev/popup-preview.html` does the same for the popup. User-facing documentation:
 [EXTENSION.md](./EXTENSION.md).
 
+### 12.6 Agent reports
+
+Not part of the extension, but the second consumer of the same snapshots
+([ADR 0011](./adr/0011-agent-reports-over-loopback.md)).
+
+```
+getSnapshot() -> createReport() -> session.getReport()
+                                -> __PERF_ENGINE_GLOBAL__.report("json" | "markdown")
+                                -> agentClient, POST /v1/report -> hub (127.0.0.1:4777, memory only)
+                                                                   -> performance-engine mcp (stdio)
+                                                                   -> performance-engine report
+performance-engine <url> -> browser with a temporary profile -> report() over the DevTools pipe
+```
+
+- **Report** (`report/report.ts`): findings with trigger, cause, fix, evidence, chain and a `key` built from
+  the issue type, source and trigger target. The key survives a reload; the insight `id` does not. `notes`
+  explain missing data, `pending` lists open requests, and `score` is `null` when data is missing or renders are not tracked.
+- **Page client** (`bridge/agentClient.ts`): runs only with `agent` set, to loopback addresses only, through the
+  unpatched `fetch` so that it never records itself. It sends when the report changed, at most once a
+  second, and repeats an unchanged report every 15 s for listeners that start later. When nothing listens it tries again after 5, 15 and 60 s, then stops until the next load.
+- **Hub** (`node/hub.ts`): checks `Host`, accepts posts only from loopback origins or `--allow-origin`, rebuilds
+  every field (`node/validate.ts`) and keeps the last 20 sessions.
+- **Launcher** (`node/launch*.ts`): finds an installed Chrome, Chromium or Edge, adds `page-engine.js` to every
+  page before its own scripts, and polls the page global. An app that runs its own engine wins the handoff,
+  and its report is used. The process and the profile are removed at the end; a profile left by `kill -9` is
+  removed by the next run.
+- **Sharing the port** (`node/source.ts`): a second process reads from the first after checking that it is a
+  compatible hub, and takes over when it exits.
+- **Readers**: `node/cli.ts` (`report`; exit code 2 when nothing arrived, 4 when a request was still open) and `node/mcp.ts` (two read-only
+  tools). With no data they return setup instructions, never an empty success.
+
 ## 13. Security and privacy model
 
 **Trust boundaries.** Page data is untrusted: any page script can post a `source: "perf-engine"`
@@ -664,19 +717,23 @@ message. The design therefore treats every page payload as hostile input:
 | Messages from embedded frames | The content script runs in the top frame only, and the service worker accepts only `sender.frameId === 0` |
 | Over-broad access | `permissions` are only `storage` and `scripting`. Host access is `optional_host_permissions`, requested per origin when the user enables injection and revocable from the panel, the popup or Chrome (revoking also unregisters the script). The relay content script is declared for all URLs on purpose, so app-mode pages work without any grant. It only forwards `perf-engine` messages and reads nothing from the page (reasoning in [PRIVACY.md](./PRIVACY.md)) |
 | Injection origin spoofing | `ENABLE_INJECTION` origins must match exactly `http(s)://host[:port]`. Changes are serialised in the service worker |
+| A website or another device reading agent reports | The hub binds `127.0.0.1`, checks `Host`, and refuses reads from a browser ([ADR 0011](./adr/0011-agent-reports-over-loopback.md)) |
+| Page text that instructs an agent | Labels, titles and raw errors are left out, text is cleaned and capped, and the tools only read. Not fully preventable: a URL path can hold a sentence |
 | Clobbering page globals | Accessibility engines load wrapped into `__PERF_INTEL_*__` globals. Two core copies coordinate through one registry key |
 | Breaking the host app | Every tracker, hook and rule is defensive. Instrumentation never throws into the page |
 
 **Privacy by construction** ([ADR 0009](./adr/0009-privacy-by-construction.md)):
 
-- There is no backend and no network egress. Telemetry stays in the page, the service worker's
-  session storage (cleared when the browser closes) and the panel, unless the user exports it. Only
+- There is no backend. Telemetry stays in the page, the service worker's session storage (cleared when
+  the browser closes) and the panel, unless the user exports it or turns on agent reports. Those go to
+  a process on the same machine, and the agent that reads them passes them to its model provider. Only
   the user's budget settings are kept in `chrome.storage.local`.
 - Network URLs keep the path and the query parameter *names* only. Values are dropped (`sanitizeUrl`),
-  The LCP resource URL in Web Vitals attribution is sanitised the same way. "Copy as Markdown" and
-  "Copy summary" reduce URLs to origin and path, and the service worker never stores full URLs with
-  query strings.
-  and `data:` / `blob:` URLs are reduced to their scheme.
+  and `data:` / `blob:` URLs are reduced to their scheme. The LCP resource URL in Web Vitals
+  attribution is sanitised the same way. "Copy as Markdown" and "Copy summary" reduce URLs to origin
+  and path, and the service worker never stores full URLs with query strings. Paths are kept as they
+  are, including any id or name in them.
+- A failed request records one of `aborted`, `timeout`, `network error` or `HTTP nnn`, never the error text.
 - UI events record a target descriptor and a short label. Text from form fields and `contenteditable`
   is never read.
 - Accessibility findings carry rule ids, a CSS path (ids, tag names and `:nth-of-type` only, or an XPath
@@ -698,7 +755,9 @@ See also [`SECURITY.md`](../SECURITY.md) for reporting vulnerabilities.
 | Benchmarks | `core/bench/*.bench.ts` (`npm run bench`) | Not a gate. Vitest is pinned to 4.x because v5 dropped bench |
 | Types | `npm run typecheck` (core, includes tests), `tsc -b` in the demo | The demo build is the cross-package type gate: editing `core/` can break it even when core typechecks |
 | Package | `cd core && npm run check:package` | Packs the tarball and tests it as a consumer: Node import without a DOM, `tsc` under `bundler`, `node16` and `nodenext`, esbuild tree-shaking. Also runs in `prepublishOnly` |
-| Demo | `npm run lint` (react-hooks v7 strict, react-refresh), `npm run build`, `npm run e2e` | Playwright (Chromium) runs every Scenario Lab card and its fixed version (the insight must appear, then must not), the Healthy control, the Workspace, tabs and console errors, against both the dev server and the production build. Runs in CI |
+| Attribution in a browser | `node core/scripts/check-attribution.mjs` | A small React app, development and production builds, driven with Playwright: typed-then-clicked, slow renders, streams, transitions. Needs the demo's dependencies, about 40 s |
+| Launcher | `node core/scripts/check-launch.mjs` | Manual: runs `performance-engine <url>` from the tarball and opens windows |
+| Demo | `npm run lint` (react-hooks v7 strict, react-refresh), `npm run build`, `npm run e2e` | Playwright (Chromium) runs every scenario and its fixed version (the insight must appear, then must not), the Healthy control, the Workspace and console errors, against both the dev server and the production build. Runs in CI |
 | Extension | `node scripts/check-extension.mjs`, `node scripts/package-extension.mjs` | Syntax-checks classic scripts and ES modules separately (plain `node --check` passes broken ES modules on Node 24 and later). Packaging verifies manifest and HTML paths. The UI is checked through `dev/preview.html` and `dev/popup-preview.html`. Injected mode, the app-wins handoff, recovery after a service-worker kill, and loading the packaged zip were verified in real Chromium with Playwright. Opening a DevTools panel cannot be automated, so that check is manual |
 | Generated code | `node scripts/check-vendor.mjs` | Regenerates `extension/vendor/` and fails on any drift |
 
@@ -710,26 +769,34 @@ rule of thumb: **every core fix comes with a regression test**.
 | Extension point | API | Notes |
 |-----------------|-----|-------|
 | Custom analysis rules | `initPerfEngine({ customRules, replaceDefaultRules })`, or `analyzeEvents(events, { rules })` offline | Implement `AnalysisRule`. Rules are isolated, and output is normalised (missing evidence, severity and impact get defaults). Use `confidenceFromEvidence`, `scaledWeight`, `severityFromLatency` and `createInsight` from the rules module for consistent output |
-| Built-in rules (contributors) | `analyzer/rules/*` + `analyzer/rules/index.ts` | Extend the closed `IssueType` union in `core/types/insights.ts` and register the rule in order (keystroke-loop before render-burst, budget-exceeded last). Add positive and negative tests and a demo scenario with a fixed version. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
+| Built-in rules | `analyzer/rules/*` + `analyzer/rules/index.ts` | Extend the closed `IssueType` union in `core/types/insights.ts` and register the rule in order (keystroke-loop before render-burst, budget-exceeded last). Add positive and negative tests and a demo scenario with a fixed version. See [`AGENTS.md`](../AGENTS.md) |
 | Budgets | `initPerfEngine({ budgets })`, `session.setBudgets()`, panel editor | Partial objects are merged over `DEFAULT_BUDGETS` |
 | Render sources | `instrumentReact()`, `createProfilerOnRender()`, `trackRender()` | Manual tracking works for any framework |
 | Causality | `runInTrace(traceId, fn)`, `runDetached(fn)`, `getActiveTraceId()` | Attribute work to a trace explicitly, or keep tooling work out of traces |
 | User actions | `startAction(name, { newTrace })`, `trackAction(name, fn)` | Name traces for route changes, socket messages, timers and other non-DOM work |
 | Sampling | `initPerfEngine({ sampleRate })`, `session.sampled` | Run the engine on a fraction of page loads |
 | Web Vitals | `session.getWebVitals()`, snapshot `vitals`, `rateWebVital()`, `WEB_VITAL_THRESHOLDS`, `trackWebVitals: false` | Values with attribution; the INP attribution carries the `traceId` of its causal trace |
+| Agent reports | `initPerfEngine({ agent })`, `session.getReport()`, `createReport()`, `formatReport()` | See [§12.6](#126-agent-reports) |
 | Consuming results | `session.subscribe()`, `onInsights`, `getSnapshot()`, `explainInsight()` | Listeners fire after analysis ticks, outside the user's trace |
 | Offline analysis | `analyzeEvents`, `buildAnalysisContext`, `evaluateBudgets`, `computeSummary`, `buildTraceSummaries` | Pure functions, usable in tests or on exported events |
 | Accessibility | `runA11yAudit`, `runIbmAudit`, `runAxeAudit`, `mergeA11yReports`, `criteriaCoverage`, `rulesCoverage` | Engines are passed in as objects. Core has no runtime dependency on them |
-| Panel views (contributors) | One row in `VIEWS` | See [§12.5](#125-panel) |
+| Panel views | One row in `VIEWS` | See [§12.5](#125-panel) |
 
 ## 16. Known limitations
 
 - Render durations are real only in React **development** or **profiling** builds. In plain production
   builds they are 0: `slow-component` does not fire, and render-based insights are capped at medium
   with lower confidence (`metadata.renderCostUnknown`).
-- Slow typing (about 70 ms per key) yields one keystroke-loop insight per keystroke.
-- Response-body continuations (`await res.json()`) are not propagated if a newer interaction is
-  already live.
+- Attribution of anything but requests and React updates depends on a 120 ms window. An unrelated timer
+  that starts inside it is credited to the interaction, for as long as it runs. A longer `setTimeout` in a
+  handler is missed ([§5](#5-trace-model-and-causality)).
+- Long tasks and Event Timing entries are matched to interactions by time.
+- A streamed response keeps its interaction for 60 s. If a person types while an answer streams, some renders
+  can be credited to the keystroke. Streams rebuilt by hand, such as `new Response(response.body)`, are not
+  followed.
+- `performance-engine <url>` has been tested on macOS only.
+- An agent report is only as complete as the page: a strict `connect-src` policy blocks the POST, and a page
+  that found no hub for about 80 s must be reloaded.
 - The store holds the last 2000 events, and nothing persists across page loads (use Export).
 - Web Vitals are per page load. In a single-page app they are not reset on route changes (the same
   as the browser's own definition).
@@ -755,9 +822,10 @@ visualisation, typed contracts and per-tab routing. Later versions replaced its 
 | v0.1 | Now | Why |
 |------|-----|-----|
 | Manual `trackRender(componentName)` calls | Automatic fiber instrumentation through the DevTools hook, per instance | Coverage without code changes, and "N rows" no longer looks like "one component thrashing" |
-| Interaction windows and render chains inferred from temporal gaps | Trace id stamped at capture, with a time-window fallback only for untagged events | Time inference mis-attributes overlapping and async work ([ADR 0001](./adr/0001-stamp-trace-at-capture.md)) |
+| Interaction windows and render chains inferred from temporal gaps | Trace id stamped at capture and carried by requests, with a time-window fallback only for untagged events | Grouping afterwards mis-attributes overlapping and async work ([ADR 0001](./adr/0001-stamp-trace-at-capture.md), limits in [0010](./adr/0010-attribution-window-and-time-matching.md)) |
+| Findings readable only in DevTools | A report for coding agents, over loopback | An agent can measure, fix and measure again ([ADR 0011](./adr/0011-agent-reports-over-loopback.md)) |
 | Hand-set `confidence` per rule | Confidence derived from an `evidence[]` list | Explainable and testable ([ADR 0002](./adr/0002-evidence-based-confidence.md)) |
-| Protocol v1: `INSIGHTS_UPDATE` / `EVENTS_UPDATE` pushed continuously, "fresh" insights only | Protocol v2: HELLO / SNAPSHOT / RESET with full state, ATTACH-gated | Zero cost with DevTools closed, and no lost state when the panel opens late ([ADR 0005](./adr/0005-attach-gated-streaming.md)) |
+| Protocol v1: `INSIGHTS_UPDATE` / `EVENTS_UPDATE` pushed continuously, "fresh" insights only | Protocol v2: HELLO / SNAPSHOT / RESET with full state, ATTACH-gated | No streaming with DevTools closed, and no lost state when the panel opens late ([ADR 0005](./adr/0005-attach-gated-streaming.md)) |
 | Engine only inside the app, broad host permissions | Three modes with optional, per-site host permission | Works on any site, with least privilege ([ADR 0008](./adr/0008-engine-modes-and-app-wins-handoff.md)) |
 | No automated tests | Engine, accessibility, speed and coexistence suites, with the gates in CI | |
 
@@ -767,7 +835,7 @@ Release history: [`CHANGELOG.md`](../CHANGELOG.md).
 
 | ADR | Decision |
 |-----|----------|
-| [0001](./adr/0001-stamp-trace-at-capture.md) | Stamp the trace at capture time and never infer it by time |
+| [0001](./adr/0001-stamp-trace-at-capture.md) | Stamp the trace at capture time and never infer it by time (superseded in part by 0010) |
 | [0002](./adr/0002-evidence-based-confidence.md) | Derive insight confidence from measured evidence |
 | [0003](./adr/0003-bounded-in-memory-store.md) | Keep a bounded, in-memory, append-only event store |
 | [0004](./adr/0004-rdt-compatible-react-hook.md) | Instrument React through an RDT-compatible DevTools hook |
@@ -776,3 +844,5 @@ Release history: [`CHANGELOG.md`](../CHANGELOG.md).
 | [0007](./adr/0007-unified-a11y-rule-set.md) | Present three accessibility engines as one unified rule set |
 | [0008](./adr/0008-engine-modes-and-app-wins-handoff.md) | Support three engine modes, and let the app engine win |
 | [0009](./adr/0009-privacy-by-construction.md) | Privacy by construction: no PII in events, findings or exports |
+| [0010](./adr/0010-attribution-window-and-time-matching.md) | State which attribution is explicit and which is based on time |
+| [0011](./adr/0011-agent-reports-over-loopback.md) | Give coding agents a report over loopback, from inside the npm package |

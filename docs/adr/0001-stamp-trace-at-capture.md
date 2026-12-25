@@ -1,6 +1,6 @@
 # 0001. Stamp the trace at capture time and never infer it by time
 
-- Status: Accepted
+- Status: Accepted. Superseded in part by [0010](./0010-attribution-window-and-time-matching.md)
 - Date: 2026-11-10 (recorded retroactively, decision made during 0.2–0.3)
 
 ## Context

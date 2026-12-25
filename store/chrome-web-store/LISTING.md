@@ -1,46 +1,51 @@
 # Chrome Web Store listing kit
 
-Everything the Chrome Web Store developer dashboard asks for, ready to paste. Upload the zip from `npm run package:extension` (`dist-extension/perf-intelligence-devtools-<version>.zip`).
+Everything the Chrome Web Store developer dashboard asks for, ready to paste. Upload the zip from `npm run package:extension` (`dist-extension/performance-engine-devtools-<version>.zip`).
 
 ## Store listing tab
 
-**Name** (from the manifest): Perf Intelligence DevTools
+**Name** (from the manifest, max 75 chars): performance-engine DevTools
 
 **Summary** (manifest `description`, max 132 chars):
 
-> Explains slow clicks: causal traces from interaction to requests and React renders, insights, Web Vitals, a11y audit.
+> Explains slow clicks: traces from interaction to requests and React renders, with cause and fix. Web Vitals, accessibility audit.
 
 **Category:** Developer Tools  **Language:** English
 
 **Description:**
 
 ```text
-Know why a click was slow, not just that it was.
+Find out which click was slow, and why.
 
-Perf Intelligence adds a panel to Chrome DevTools that follows each user interaction through everything it caused: the event handler, long tasks, network requests and the React renders that followed. Ten rules read those causal traces and tell you what went wrong, with the evidence and a suggested fix.
+performance-engine adds a panel to Chrome DevTools. It links each interaction to the requests, long tasks and React renders that followed it, and explains the delay with the measurements behind it.
 
-Example: "MessageList waited 1091 ms for GET /api/folders/inbox before rendering results. Cause: the list only renders after the request resolves. Fix: render cached results immediately and revalidate, or show a skeleton." Confidence 74%, with the request and the render commit as evidence.
+Example, from a page with a 900 ms endpoint:
+"First render after click on button#load-invoices took 919 ms. Cause: The UI waited for /api/invoices?limit (902 ms) before Invoices could render."
 
-WHAT YOU GET
-• Insights: slow interactions, slow interaction-to-render latency, network blocking render, render bursts, keystroke render loops, state thrashing, wasted renders, slow components, long main-thread tasks and budget breaches. Each one has a severity, a cause, evidence and a fix.
-• Traces: a waterfall for each click or keystroke, from the handler to the requests and the React commits they triggered.
-• Timeline: interactions, the main thread, the network and per-component renders on one zoomable axis.
-• Components: render counts, wasted renders and self time per React component.
-• Web Vitals: LCP, INP, CLS, FCP and TTFB, with the element or interaction responsible.
-• Budgets: set limits for interaction latency, long tasks, render cost and renders per interaction.
-• Accessibility: a WCAG 2.2 audit of the page (174 rules), grouped by rule or by WCAG criterion, with how to fix each finding.
-• Copy any insight as Markdown for a bug report or PR, or export the whole session as JSON.
+WHAT IT SHOWS
+• Insights: ten rules for slow interactions, requests that hold up rendering, long tasks, typing lag, render bursts, wasted renders, slow components, state thrashing and failed budgets. Each finding has a severity, a cause, evidence and a standard suggestion for fixing it.
+• Traces and Timeline: the requests, long tasks and renders of each interaction on a time axis.
+• Components: render counts, wasted renders and render time per React component.
+• Network and Web Vitals: LCP, INP, CLS, FCP and TTFB, with the element or interaction responsible.
+• Accessibility: automated checks for WCAG 2.0, 2.1 and 2.2, with how to fix each finding. Automated checks find only part of all accessibility problems.
+• Copy a finding as Markdown, or export the session as JSON.
 
-THREE WAYS TO USE IT
-1. Any site, no setup: open DevTools and the panel reads Chrome's own performance data (long tasks, event timing, layout shifts, network).
-2. One click per site: "Enable on this site" injects the engine for full causal traces and React render data. Chrome asks for access to that one site only, and you can remove it any time.
-3. In your own app: add the open-source npm package "performance-engine" and the panel connects to it automatically, on localhost, staging or production.
+HOW TO USE IT
+1. On any site: open DevTools and pick the performance-engine tab. You get requests, long tasks, Web Vitals and the accessibility audit.
+2. For traces and React renders on a site: click "Enable on this site". Chrome asks for access to that site only, and you can remove it at any time.
+3. In your own app: install the npm package "performance-engine", and the panel connects to it.
 
-PRIVATE BY DESIGN
-No account, no server, no analytics. Nothing you measure leaves your browser unless you export or copy it. Form values, input text, cookies and request bodies are never read. URLs are reduced to origin and path.
+GOOD TO KNOW
+• React reports render times in development and profiling builds only. On production sites you see render counts.
+• Work that starts within about 120 ms of a click can be credited to it even if it is unrelated.
+• Render tracking works with React only. Apps inside iframes are not inspected.
+• Chrome says the extension can read data on all websites, because a small relay script connects apps that use the npm package to the panel. The privacy policy explains what it does.
+
+PRIVACY
+No account, server or analytics. The extension sends nothing anywhere. It does not read form values, cookies, or request and response bodies, and it removes query values from URLs. Data leaves your browser only if you export or copy it.
 
 Open source (MIT): https://github.com/ezhillragesh/performance-engine
-Live demo app to try it on: https://ezhillragesh.github.io/performance-engine/
+Demo page: https://ezhillragesh.github.io/performance-engine/
 ```
 
 **Graphic assets** (all in this folder):
@@ -59,7 +64,7 @@ Live demo app to try it on: https://ezhillragesh.github.io/performance-engine/
 
 **Single purpose:**
 
-> Shows web developers why interactions on the page they are inspecting are slow (causal traces, insights, Web Vitals and an accessibility audit) in a Chrome DevTools panel.
+> Shows web developers why interactions on the page they are inspecting are slow (traces, insights, Web Vitals and an accessibility audit) in a Chrome DevTools panel.
 
 **Permission justifications:**
 

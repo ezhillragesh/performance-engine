@@ -63,7 +63,7 @@ Keys `1`–`7` switch views, `/` focuses the current view's search, `Space` paus
 3. **Timeline:** interactions, main thread, network and renders on one time axis. Ctrl/⌘ + wheel zooms, Shift + wheel or drag pans, drag the time axis to zoom to a range, click an event for details. A red line above an interaction means it is over budget.
 4. **Traces:** one row per trace (trigger, duration, latency, renders, requests, long tasks; named actions from `trackAction()` / `startAction()` are shown next to the trigger) and a span waterfall with linked insights. Needs an engine.
 5. **Components:** renders, mounts, wasted renders and render cost per component. Click a row to filter insights by it. Needs an engine.
-6. **Network:** requests with status, duration, time to headers (when the engine reports it), size and the trace that triggered them. **Failed only** filters. In a narrow panel the less important columns are left out.
+6. **Network:** requests with status, duration (marked "streamed" when the page rendered the response as it arrived), time to headers (when the engine reports it), size and the trace that triggered them. **Failed only** filters. In a narrow panel the less important columns are left out.
 7. **Accessibility:** audits the live DOM (no engine needed) against WCAG 2.0 / 2.1 / 2.2 A / AA / AAA, Section 508 or EN 301 549, with "Needs review" items and best practices under **Filters**, next to impact, level and grouping. The first finding is selected. **Live** re-audits as the page changes. Each finding has how-to-fix guidance, WCAG links, **Highlight on page** and **Inspect in Elements**.
 
 Toolbar: **Pause / Record**, **Clear**, **Export**, **Import**, **Budgets**, **?**.
@@ -85,5 +85,5 @@ Toolbar: **Pause / Record**, **Clear**, **Export**, **Import**, **Budgets**, **?
 ## Developing the extension
 
 - No build step: edit files under `extension/` and reload the extension. Never edit `extension/vendor/*` (generated from `core/` by `cd core && npm run build:extension`).
-- Preview without installing: serve `extension/` (for example `cd extension && python3 -m http.server 8080`) and open `/dev/preview.html` (`?theme=dark|light`, `?mode=app|injected|devtools`, `?state=noengine`, `?perm=deny`, `?site=webstore|blocked`, `?guide=1`) or `/dev/popup-preview.html` (`?mode=app|injected|devtools|enabled|unreachable|webstore`, `?theme=`). The panel preview runs the real accessibility engines against `dev/a11y-fixture.html`.
+- Preview without installing: serve `extension/` (for example `cd extension && python3 -m http.server 8080`) and open `/dev/preview.html` (`?theme=dark|light`, `?mode=app|injected|devtools`, `?state=noengine`, `?perm=deny`, `?site=webstore|blocked`, `?guide=1`, `?timings=none` for a production React build) or `/dev/popup-preview.html` (`?mode=app|injected|devtools|enabled|unreachable|webstore`, `?theme=`). The panel preview runs the real accessibility engines against `dev/a11y-fixture.html`.
 - Syntax gate: `node scripts/check-extension.mjs` from the repository root.

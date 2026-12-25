@@ -1,7 +1,7 @@
 {
   "name": "performance-engine-repo",
   "private": true,
-  "description": "Repository scripts for performance-engine (core/), the Perf Intelligence DevTools extension (extension/) and the demo (demo/). Not a workspace: core/ and demo/ install their own dependencies.",
+  "description": "Repository scripts for performance-engine (core/), the performance-engine DevTools extension (extension/) and the demo (demo/). Not a workspace: core/ and demo/ install their own dependencies.",
   "license": "MIT",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"

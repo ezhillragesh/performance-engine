@@ -3,12 +3,12 @@
 ## Supported versions
 
 Security fixes go into the latest minor release of the npm package `performance-engine` and the
-latest version of the Perf Intelligence DevTools extension.
+latest version of the performance-engine DevTools extension.
 
 | Version | Supported |
 |---------|-----------|
-| 0.4.x | Yes |
-| < 0.4 | No |
+| 0.5.x | Yes |
+| < 0.5 | No |
 
 ## Reporting a vulnerability
 
@@ -33,6 +33,9 @@ Reports that are especially relevant:
   another tab's state.
 - **Privilege escalation**: anything that grants host access beyond the per-origin optional permission
   the user approved, or keeps an injection registered after the permission is revoked.
+- **Agent hub**: a web page reading a report from the local server that `performance-engine mcp` and
+  `report` start, posting to it from an origin that is not on this machine, or reaching it from the
+  network ([ADR 0011](./docs/adr/0011-agent-reports-over-loopback.md)).
 - **PII leakage**: form values, input or `contenteditable` text, URL query values or free page text
   ending up in events, insights, accessibility findings or exports.
 - **Host-app breakage**: instrumentation that throws into, or materially slows down, the host page
