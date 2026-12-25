@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Alias } from 'vite'
 import react from '@vitejs/plugin-react'
+import { llmsTxtPlugin } from './server/llmsTxt'
 import { mockApiPlugin } from './server/mockApi'
 
 /**
@@ -31,14 +32,14 @@ export default defineConfig(({ command }) => {
 
   return {
     base: basePath(),
-    plugins: [react(), mockApiPlugin()],
+    plugins: [react(), mockApiPlugin(), llmsTxtPlugin()],
     resolve: { alias: aliases },
     define: {
       /** Whether React records render durations in this build (dev or profiling). */
       __REACT_RENDER_TIMING__: JSON.stringify(!isBuild || profilingBuild),
     },
     build: {
-      // The Accessibility card lazily loads the two vendored rule engines (~0.6 MB each, raw source);
+      // The accessibility problem lazily loads the two vendored rule engines (~0.6 MB each, raw source);
       // they are separate on-demand chunks, never part of the main bundle.
       chunkSizeWarningLimit: 800,
       rolldownOptions: {

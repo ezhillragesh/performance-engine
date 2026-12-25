@@ -1,152 +1,129 @@
-import type { ReactNode, Ref } from 'react'
-import { runDetached } from 'performance-engine'
-import type { ScenarioStatus } from './useScenarioRun'
+import { useEffect, useRef, type ReactNode, type Ref } from 'react'
+import { flushSync } from 'react-dom'
+import { captureTraceId, runDetached, runInTrace } from 'performance-engine'
+import { Diagnosis } from '../diagnosis/Diagnosis'
+import { STATUS_TEXT } from '../diagnosis/format'
+import { useEntry } from '../diagnosis/store'
+import type { ScenarioId } from './catalog'
 
 interface ScenarioCardProps {
-  id: string
-  index: number
+  id: ScenarioId
   title: string
-  issueTypes: string[]
-  description: string
-  expectation: string
-  status: ScenarioStatus
-  match: string | null
-  onRun: () => void
-  /** Called when the pointer enters or focus lands on the Run button (used for prefetching). */
-  onRunIntent?: () => void
-  runLabel?: string
-  busy?: boolean
-  /** Present when the card has a "Fixed version" toggle. */
+  /** One sentence: what is wrong in the broken version. */
+  problem: ReactNode
+  /** One sentence: what the fixed version does instead. */
+  fix?: ReactNode
+  runLabel: string
+  /** Runs the given version inside the current click. */
+  onRun: (fixed: boolean) => void
   fixed?: boolean
-  onToggleFixed?: () => void
-  fixDescription?: string
-  controls?: ReactNode
-  actions?: ReactNode
-  children?: ReactNode
-  /** Replaces the default badge text (non-insight scenarios, e.g. the accessibility audit). */
+  /** Absent for scenarios without a fixed version. */
+  onFixedChange?: (fixed: boolean) => void
+  /** Hover or focus on a button that would run the fixed version (used to prefetch). */
+  onFixIntent?: () => void
+  busy?: boolean
   statusLabel?: string
-  /** Ref to the card's root element (the accessibility card audits its own subtree). */
-  cardRef?: Ref<HTMLElement>
+  stageRef?: Ref<HTMLDivElement>
+  /** Replaces the engine diagnosis (accessibility findings). */
+  result?: ReactNode
+  /** The small app with the problem in it. */
+  children: ReactNode
 }
 
-type Tone = 'neutral' | 'progress' | 'success' | 'warning' | 'danger'
-
-function describeStatus(status: ScenarioStatus, fixed: boolean): { label: string; tone: Tone } {
-  switch (status) {
-    case 'idle':
-      return { label: 'Ready', tone: 'neutral' }
-    case 'waiting':
-      return { label: 'Waiting…', tone: 'progress' }
-    case 'detected':
-      return fixed ? { label: 'Still detected', tone: 'warning' } : { label: 'Detected', tone: 'success' }
-    case 'missed':
-      return fixed ? { label: 'Fixed · no insight ✓', tone: 'success' } : { label: 'Not detected', tone: 'warning' }
-    case 'clean':
-      return { label: 'No issues ✓', tone: 'success' }
-    case 'flagged':
-      return { label: 'Issue flagged', tone: 'danger' }
-  }
-}
-
-/**
- * Shell shared by every scenario. Intentionally flat (no child components) so a
- * Run click re-renders as few tracked components as possible and the card
- * chrome does not pollute the scenario's own trace.
- */
+/** One problem: the app that has it, and beside it what the engine says about it. */
 export function ScenarioCard({
   id,
-  index,
   title,
-  issueTypes,
-  description,
-  expectation,
-  status,
-  match,
+  problem,
+  fix,
+  runLabel,
   onRun,
-  onRunIntent,
-  runLabel = 'Run',
+  fixed = false,
+  onFixedChange,
+  onFixIntent,
   busy = false,
-  fixed,
-  onToggleFixed,
-  fixDescription,
-  controls,
-  actions,
-  children,
   statusLabel,
-  cardRef,
+  stageRef,
+  result,
+  children,
 }: ScenarioCardProps) {
-  const described = describeStatus(status, fixed === true)
-  const label = statusLabel ?? described.label
-  const tone = described.tone
-  const headingId = `scenario-${id}-title`
+  const { status, problem: found } = useEntry(id)
+  const runRef = useRef<HTMLButtonElement>(null)
+  const tone = status === 'detected' || status === 'flagged' ? 'bad' : status === 'missed' || status === 'clean' ? 'good' : 'neutral'
+
+  // The fix is offered now, so get it ready before the pointer reaches it (touch has no hover).
+  const offered = found !== null
+  useEffect(() => {
+    if (offered) runDetached(() => onFixIntent?.())
+  }, [offered, onFixIntent])
+
+  // Swapping implementations is page plumbing: apply it outside the click's trace.
+  const choose = (next: boolean) => {
+    if (next !== fixed) runDetached(() => flushSync(() => onFixedChange?.(next)))
+  }
 
   return (
-    <article ref={cardRef} className="scenario-card" aria-labelledby={headingId} data-scenario={id} data-status={status}>
-      <header className="scenario-card__header">
-        <span className="scenario-card__index" aria-hidden="true">
-          {String(index).padStart(2, '0')}
-        </span>
-        <div className="scenario-card__heading">
-          <h2 id={headingId} className="scenario-card__title">
-            {title}
-          </h2>
-          <div className="chip-row">
-            {issueTypes.map((type) => (
-              <code key={type} className="chip chip--mono">
-                {type}
-              </code>
-            ))}
-          </div>
-        </div>
-        <span className={`status-badge status-badge--${tone}`} role="status" aria-live="polite" aria-atomic="true" title={match ?? undefined}>
-          <span className="status-badge__dot" aria-hidden="true" />
-          {label}
-        </span>
-      </header>
-
-      <p className="scenario-card__description">{description}</p>
-
-      <div className="scenario-card__expect">
-        <span className="eyebrow">DevTools should show</span>
-        <p>{fixed ? (fixDescription ?? 'No insight for this rule once the fix is applied.') : expectation}</p>
-      </div>
-
-      {children ? <div className="scenario-card__stage">{children}</div> : null}
-
-      {match && status !== 'idle' ? (
-        <p className="scenario-card__match" title={match}>
-          {match}
-        </p>
-      ) : null}
-
-      {controls ? <div className="scenario-card__controls">{controls}</div> : null}
-
-      <footer className="scenario-card__footer">
-        <button type="button" className="button button--primary" data-scenario-run={id}
-          onClick={onRun}
-          onPointerEnter={onRunIntent}
-          onFocus={onRunIntent}
-          disabled={busy}
-        >
-          {busy ? 'Running…' : runLabel}
-        </button>
-        {actions}
-        {onToggleFixed ? (
+    <article className="problem" data-scenario={id} data-status={status} aria-labelledby={`${id}-title`}>
+      <div className="problem__app">
+        <header className="problem__header">
+          <h2 id={`${id}-title`}>{title}</h2>
+          <p>{fixed ? fix : problem}</p>
+        </header>
+        <div className="problem__controls">
           <button
             type="button"
-            className="toggle"
-            aria-pressed={fixed === true}
-            // Harness, not the scenario: swapping implementations mounts a new subtree, and
-            // that must not show up as the toggle click's render burst in the traces.
-            onClick={() => runDetached(onToggleFixed)}
+            className="button button--primary"
+            data-scenario-run
+            ref={runRef}
+            // Not `disabled`: that would drop keyboard focus in the middle of a run.
+            aria-disabled={busy}
+            onClick={() => {
+              if (!busy) onRun(fixed)
+            }}
+            onPointerEnter={fixed ? onFixIntent : undefined}
+            onFocus={fixed ? onFixIntent : undefined}
           >
-            <span className="toggle__track" aria-hidden="true">
-              <span className="toggle__thumb" />
-            </span>
-            <span className="toggle__label">Fixed version</span>
+            {runLabel}
           </button>
-        ) : null}
-      </footer>
+          {onFixedChange ? (
+            <div className="segmented" role="group" aria-label="Version">
+              <button type="button" className="segmented__item" aria-label="Broken version" aria-pressed={!fixed} disabled={busy} onClick={() => choose(false)}>
+                Broken
+              </button>
+              <button type="button" className="segmented__item" aria-label="Fixed version" aria-pressed={fixed} disabled={busy} onClick={() => choose(true)}>
+                Fixed
+              </button>
+            </div>
+          ) : null}
+        </div>
+        <div className="stage" ref={stageRef}>
+          {children}
+        </div>
+        <p className="status-badge" data-tone={tone}>
+          {statusLabel ?? STATUS_TEXT[status]}
+        </p>
+      </div>
+      {result ?? (
+        <Diagnosis
+          id={id}
+          runLabel={runLabel}
+          busy={busy}
+          onFixIntent={onFixIntent}
+          onRunFixed={
+            onFixedChange
+              ? () => {
+                  // The button makes room for the result, so hand its focus to one that stays.
+                  runRef.current?.focus({ preventScroll: true })
+                  const traceId = captureTraceId()
+                  choose(true)
+                  // `choose` left the click's trace; the run belongs to it.
+                  if (traceId) runInTrace(traceId, () => onRun(true))
+                  else onRun(true)
+                }
+              : undefined
+          }
+        />
+      )}
     </article>
   )
 }

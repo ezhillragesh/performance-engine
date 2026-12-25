@@ -27,7 +27,7 @@ export const SEED_TASKS: Task[] = [
   { id: 3, title: 'Update status page copy', done: true, priority: 'Low' },
 ]
 
-export const MESSAGES_URL = apiUrl('messages?delay=350')
+export const MESSAGES_URL = apiUrl('messages')
 
 export async function fetchMessages(signal: AbortSignal): Promise<Message[]> {
   const response = await fetch(MESSAGES_URL, { signal })

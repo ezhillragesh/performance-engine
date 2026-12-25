@@ -1,90 +1,76 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { trackAction } from 'performance-engine'
-import { About } from './about/About'
-import { ScenarioLab } from './scenarios/ScenarioLab'
-import { TopBar, type AppTab } from './shell/TopBar'
+import { Header } from './home/Header'
+import { Home } from './home/Home'
+import { isScenarioId, SCENARIOS, type ScenarioId } from './scenarios/catalog'
 import { Workspace } from './workspace/Workspace'
 
-const TAB_ORDER: AppTab[] = ['workspace', 'lab', 'about']
-const TAB_KEYS: Record<string, AppTab> = { '1': 'workspace', '2': 'lab', '3': 'about' }
-const TAB_NAMES: Record<AppTab, string> = { workspace: 'Workspace', lab: 'Scenario Lab', about: 'About' }
-
-/*
- * Every page stays mounted; switching tabs only toggles `hidden`. That keeps
- * Workspace and Lab state across tabs, and a tab switch re-renders just the
- * top bar instead of mounting a whole page inside the click's trace (which the
- * engine would rightly report as a render burst). Hoisted elements are
- * referentially stable, so App re-renders never reach the pages.
- */
-const PAGES: Record<AppTab, ReactNode> = {
-  workspace: <Workspace />,
-  lab: <ScenarioLab />,
-  about: <About />,
+interface Route {
+  page: 'home' | 'workspace'
+  selected: ScenarioId
 }
 
-function tabFromHash(): AppTab | null {
-  const hash = window.location.hash.replace('#', '')
-  return TAB_ORDER.find((tab) => tab === hash) ?? null
+const DEFAULT_PROBLEM: ScenarioId = 'slow-network'
+const WORKSPACE = <Workspace />
+
+/** `#workspace`, `#<problem id>`, or a section of the home page. */
+function routeFor(hash: string, selected: ScenarioId): Route {
+  if (hash === 'workspace') return { page: 'workspace', selected }
+  return { page: 'home', selected: isScenarioId(hash) ? hash : selected }
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+function currentHash(): string {
+  return window.location.hash.slice(1)
+}
+
+/** Brings the target of a link into view: the browser cannot when it was hidden or has just moved. */
+function reveal(hash: string): void {
+  if (isScenarioId(hash)) {
+    const link = document.getElementById(`link-${hash}`)
+    const top = link?.getBoundingClientRect().top ?? 0
+    if (top < 0 || top > window.innerHeight * 0.75) link?.scrollIntoView({ block: 'start' })
+  } else if (hash === 'workspace' || hash === 'home') {
+    window.scrollTo(0, 0)
+  } else if (hash) {
+    document.getElementById(hash)?.scrollIntoView({ block: 'start' })
+  }
 }
 
 export default function App() {
-  const [tab, setTab] = useState<AppTab>(() => tabFromHash() ?? 'workspace')
-
-  /*
-   * Navigation is an app action, so it gets its own named trace in DevTools
-   * ("action "Open Scenario Lab""), whichever click, shortcut or hash change
-   * caused it. Without `newTrace` the renders would belong to the triggering
-   * event, and a keyboard shortcut would read like typing that re-renders the app.
-   */
-  const navigate = (next: AppTab, updateHash: boolean) => {
-    trackAction(`Open ${TAB_NAMES[next]}`, () => setTab(next), { newTrace: true })
-    if (updateHash) window.history.replaceState(null, '', `#${next}`)
-  }
-  const changeTab = (next: AppTab) => navigate(next, true)
+  const [route, setRoute] = useState<Route>(() => routeFor(currentHash(), DEFAULT_PROBLEM))
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) return
-      const next = TAB_KEYS[event.key]
-      if (!next) return
-      event.preventDefault()
-      navigate(next, true)
-    }
-    // Links such as `#about` and manual hash edits; other hashes (in-page anchors) are ignored.
+    reveal(currentHash())
     const onHashChange = () => {
-      const next = tabFromHash()
-      if (next) navigate(next, false)
+      const hash = currentHash()
+      const name = SCENARIOS.find((scenario) => scenario.id === hash)?.label ?? (hash || 'home')
+      // Navigation is an app action, so it gets its own named trace instead of adding its
+      // renders to the click that followed the link.
+      trackAction(`Open ${name}`, () => flushSync(() => setRoute((current) => routeFor(hash, current.selected))), { newTrace: true })
+      reveal(hash)
     }
-    window.addEventListener('keydown', onKeyDown)
     window.addEventListener('hashchange', onHashChange)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('hashchange', onHashChange)
-    }
+    return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
   return (
-    <div className="app">
-      <TopBar tab={tab} onTabChange={changeTab} />
-      <main id="main" className="app__main" tabIndex={-1}>
-        {TAB_ORDER.map((page) => (
-          <div
-            key={page}
-            id={`app-panel-${page}`}
-            className="app__panel"
-            role="tabpanel"
-            aria-labelledby={`app-tab-${page}`}
-            hidden={page !== tab}
-          >
-            {PAGES[page]}
-          </div>
-        ))}
+    <>
+      <a className="skip-link" href="#problems">
+        Skip to the problems
+      </a>
+      <Header />
+      <main>
+        <div id="page-home" className="page" hidden={route.page !== 'home'}>
+          <Home selected={route.selected} />
+        </div>
+        <div id="page-workspace" className="page" hidden={route.page !== 'workspace'}>
+          <p className="workspace-note">
+            A healthy app, for comparison: use it, and performance-engine should report no costly problem. <a href="#healthy">Back to the problems</a>
+          </p>
+          {WORKSPACE}
+        </div>
       </main>
-    </div>
+    </>
   )
 }

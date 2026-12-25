@@ -10,10 +10,11 @@
  * call is a real fetch with a real Resource Timing entry for the engine's
  * network tracker.
  *
- *   GET api/messages?delay=ms   -> ApiMessage[]
- *   GET api/invoices?delay=ms   -> ApiInvoice[] (40 rows; `limit` trims the list)
- *   GET api/slow?ms=N           -> { ms, invoices } after N ms
- *   GET api/error?delay=ms      -> 500 { error }
+ *   GET api/messages          -> ApiMessage[] after 350 ms
+ *   GET api/invoices          -> ApiInvoice[] (40 rows) after 900 ms: the slow request
+ *   GET api/invoices/recent   -> ApiInvoice[] (8 rows) after 120 ms
+ *   GET api/export            -> { rows } after 1500 ms: over the 1000 ms budget
+ *   GET api/v1/export         -> 500 { error } after 150 ms: a retired endpoint
  *
  * Paths are relative to the app's base URL. Everything is generated from a
  * seeded PRNG so every run returns the same data. No Node or DOM APIs here.
@@ -50,8 +51,6 @@ export interface MockResponse {
   /** Milliseconds to wait before responding (simulated server time). */
   delayMs: number
 }
-
-export const MAX_DELAY_MS = 5000
 
 /** Mulberry32: tiny deterministic PRNG. */
 function createRandom(seed: number): () => number {
@@ -122,14 +121,6 @@ function buildInvoices(count = 40): ApiInvoice[] {
 const MESSAGES = buildMessages()
 const INVOICES = buildInvoices()
 
-function readNumber(params: URLSearchParams, key: string, fallback: number, max: number): number {
-  const value = params.get(key)
-  if (value === null) return fallback
-  const raw = Number(value)
-  if (!Number.isFinite(raw) || raw < 0) return fallback
-  return Math.min(Math.round(raw), max)
-}
-
 /** Strips the app's base path (`/` or e.g. `/performance-engine/`) and returns the API route, or null. */
 export function apiRoute(pathname: string, basePath: string): string | null {
   const base = basePath.endsWith('/') ? basePath : `${basePath}/`
@@ -138,25 +129,21 @@ export function apiRoute(pathname: string, basePath: string): string | null {
   return rest.startsWith('/api/') ? rest : null
 }
 
-/** Pure request handler. `route` is the path below the base URL, e.g. `/api/slow`. */
-export function resolveMockRequest(method: string, route: string, params: URLSearchParams): MockResponse {
+/** Pure request handler. `route` is the path below the base URL, e.g. `/api/invoices`. */
+export function resolveMockRequest(method: string, route: string): MockResponse {
   if (method !== 'GET') return { status: 405, body: { error: 'Method not allowed' }, delayMs: 0 }
 
   switch (route) {
     case '/api/messages':
-      return { status: 200, body: MESSAGES, delayMs: readNumber(params, 'delay', 0, MAX_DELAY_MS) }
+      return { status: 200, body: MESSAGES, delayMs: 350 }
     case '/api/invoices':
-      return {
-        status: 200,
-        body: INVOICES.slice(0, readNumber(params, 'limit', INVOICES.length, INVOICES.length)),
-        delayMs: readNumber(params, 'delay', 0, MAX_DELAY_MS),
-      }
-    case '/api/slow': {
-      const ms = readNumber(params, 'ms', 1000, MAX_DELAY_MS)
-      return { status: 200, body: { ms, invoices: INVOICES }, delayMs: ms }
-    }
-    case '/api/error':
-      return { status: 500, body: { error: 'Simulated server failure' }, delayMs: readNumber(params, 'delay', 0, MAX_DELAY_MS) }
+      return { status: 200, body: INVOICES, delayMs: 900 }
+    case '/api/invoices/recent':
+      return { status: 200, body: INVOICES.slice(0, 8), delayMs: 120 }
+    case '/api/export':
+      return { status: 200, body: { rows: INVOICES.length }, delayMs: 1500 }
+    case '/api/v1/export':
+      return { status: 500, body: { error: 'This endpoint was retired' }, delayMs: 150 }
     default:
       return { status: 404, body: { error: `Unknown endpoint ${route}` }, delayMs: 0 }
   }

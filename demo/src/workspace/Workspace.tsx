@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { runDetached } from 'performance-engine'
-import { useHeavyMode } from '../scenarios/useHeavyMode'
 import { PanelIcon } from '../shell/Icons'
 import { Toggle } from '../shell/Toggle'
 import { FilterBar } from './FilterBar'
@@ -56,7 +55,6 @@ export function Workspace() {
   const [syncOn, setSyncOn] = useState(false)
   const [tasks, setTasks] = useState<Task[]>(SEED_TASKS)
   const nextTaskId = useRef(SEED_TASKS.length + 1)
-  const heavy = useHeavyMode()
 
   // Initial load (and retry). State is only set from the promise callbacks.
   useEffect(() => {
@@ -76,7 +74,7 @@ export function Workspace() {
   }, [reloadKey])
 
   // Opt-in background sync: prepends one new message every few seconds.
-  // It never touches existing messages (the old demo re-marked message 0 unread).
+  // It never touches existing messages.
   useEffect(() => {
     if (!syncOn) return
     let sequence = 0
@@ -161,7 +159,7 @@ export function Workspace() {
             <p className="page-lede">{copy.lede}</p>
           </div>
           <div className="workspace__tools">
-            {view !== 'tasks' ? <SearchBar value={query} onChange={setQuery} /> : null}
+            {view !== 'tasks' ? <SearchBar initialValue={query} onSearch={setQuery} /> : null}
             <div className="workspace__switches">
               <Toggle pressed={syncOn} onChange={setSyncOn} label="Background sync" hint="New mail every ~4s" />
               {view !== 'tasks' ? (
@@ -194,7 +192,6 @@ export function Workspace() {
                 load={load}
                 onSelect={selectMessage}
                 onRetry={retry}
-                heavy={heavy}
                 emptyHint={query ? 'Try a different search.' : 'Nothing here right now.'}
               />
               {showDetail ? (

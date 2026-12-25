@@ -25,11 +25,12 @@ function Base({ children, ...props }: IconProps) {
   )
 }
 
+/** The teal pulse: the same mark as the extension icon and the favicon. */
 export const BrandMark = memo(function BrandMark(props: IconProps) {
   return (
     <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true" focusable="false" {...props}>
-      <rect width="32" height="32" rx="8" fill="var(--accent)" />
-      <path d="M16 6.5l2.35 7.15L25.5 16l-7.15 2.35L16 25.5l-2.35-7.15L6.5 16l7.15-2.35z" fill="#fff" />
+      <rect width="32" height="32" rx="7" fill="#0f766e" />
+      <path d="M6 16.5h4.6l3.2-7.5 4.6 14 2.8-6.5H26" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 })
@@ -83,39 +84,6 @@ export const CloseIcon = memo(function CloseIcon(props: IconProps) {
   return (
     <Base {...props}>
       <path d="M6 6l12 12M18 6L6 18" />
-    </Base>
-  )
-})
-
-export const PauseIcon = memo(function PauseIcon(props: IconProps) {
-  return (
-    <Base {...props}>
-      <path d="M9 5v14M15 5v14" />
-    </Base>
-  )
-})
-
-export const PlayIcon = memo(function PlayIcon(props: IconProps) {
-  return (
-    <Base {...props}>
-      <path d="M7 5l12 7-12 7z" />
-    </Base>
-  )
-})
-
-export const TrashIcon = memo(function TrashIcon(props: IconProps) {
-  return (
-    <Base {...props}>
-      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
-    </Base>
-  )
-})
-
-export const TerminalIcon = memo(function TerminalIcon(props: IconProps) {
-  return (
-    <Base {...props}>
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M7 9l3 3-3 3M12.5 15H17" />
     </Base>
   )
 })

@@ -9,7 +9,7 @@ function setNativeValue(input: HTMLInputElement, value: string): void {
 /**
  * Quiet period before the returned promise resolves. Callers typically flip a
  * "busy" flag when typing ends; doing that synchronously in the last
- * keystroke's task would make the card re-render inside that keystroke's
+ * keystroke's task would make the page re-render inside that keystroke's
  * trace and be reported as part of the keystroke's work.
  */
 const SETTLE_MS = 250
@@ -38,8 +38,4 @@ export function simulateTyping(input: HTMLInputElement, text: string, intervalMs
     }
     window.setTimeout(step, intervalMs)
   })
-}
-
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
 }

@@ -1,9 +1,12 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 export interface InsightSummary {
   issueType: string
   source: string
   severity: string
+  message: string
+  cause: string
+  possibleFix: string
   /** `performance.now()` end of the insight's window, when it has one. */
   windowEnd: number | null
 }
@@ -11,10 +14,10 @@ export interface InsightSummary {
 /** Insights currently reported by the demo's engine session (`window.__perfSession`). */
 export function readInsights(page: Page): Promise<InsightSummary[]> {
   return page.evaluate(() => {
-    const session = (globalThis as unknown as { __perfSession: { getInsights(): Array<{ issueType: string; source: string; severity: string; metadata?: Record<string, unknown> }> } }).__perfSession
+    const session = (globalThis as unknown as { __perfSession: { getInsights(): Array<{ issueType: string; source: string; severity: string; message: string; cause: string; possibleFix: string; metadata?: Record<string, unknown> }> } }).__perfSession
     return session.getInsights().map((insight) => {
       const end = insight.metadata?.timeWindowEnd ?? insight.metadata?.timeWindowStart
-      return { issueType: insight.issueType, source: insight.source, severity: insight.severity, windowEnd: typeof end === 'number' ? end : null }
+      return { issueType: insight.issueType, source: insight.source, severity: insight.severity, message: insight.message, cause: insight.cause, possibleFix: insight.possibleFix, windowEnd: typeof end === 'number' ? end : null }
     })
   })
 }
@@ -82,14 +85,40 @@ async function throttle(page: Page): Promise<void> {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE })
 }
 
-/** Opens a tab by hash and waits until React has committed it. */
-export async function openTab(page: Page, tab: 'workspace' | 'lab' | 'about'): Promise<void> {
-  await throttle(page)
-  await page.goto(`./#${tab}`)
-  await expect(page.locator(`#app-panel-${tab}`)).toBeVisible()
+/**
+ * In the production build the Service Worker answers the mock API once it controls the page
+ * (until then the page answers itself). Waiting for it makes each test use one transport.
+ */
+async function transportReady(page: Page): Promise<void> {
+  if (test.info().project.name !== 'prod') return
+  await page.waitForFunction(() => {
+    const nav = (globalThis as unknown as { navigator: { serviceWorker?: { controller: unknown } } }).navigator
+    return Boolean(nav.serviceWorker?.controller)
+  })
 }
 
-/** The card's status badge (cards may contain other live regions, e.g. an <output>). */
+/** Opens a problem by its deep link and returns it. */
+export async function openProblem(page: Page, id: string): Promise<Locator> {
+  await throttle(page)
+  await page.goto(`./#${id}`)
+  await expect(card(page, id)).toBeVisible()
+  await transportReady(page)
+  return card(page, id)
+}
+
+export async function openWorkspace(page: Page): Promise<void> {
+  await throttle(page)
+  await page.goto('./#workspace')
+  await expect(page.locator('#page-workspace')).toBeVisible()
+  await transportReady(page)
+}
+
+/** What the page shows as the diagnosis. */
+export function diagnosis(scenario: Locator): Locator {
+  return scenario.getByRole('region', { name: 'Diagnosis' })
+}
+
+/** The problem's status text (it may contain other live regions, e.g. an <output>). */
 export function badge(scenario: Locator): Locator {
   return scenario.locator('.status-badge')
 }
@@ -104,7 +133,7 @@ export async function setFixed(scenario: Locator): Promise<void> {
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
 }
 
-/** Clicks the card's Run button and checks the run actually started. */
+/** Clicks the problem's Run button and checks the run actually started. */
 export async function run(scenario: Locator, startTimeoutMs = 2_000): Promise<void> {
   await scenario.locator('[data-scenario-run]').click()
   await expect(scenario).not.toHaveAttribute('data-status', 'idle', { timeout: startTimeoutMs })

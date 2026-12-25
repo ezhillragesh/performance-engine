@@ -3,20 +3,13 @@ import { apiUrl } from '../lib/api'
 
 export type Invoice = ApiInvoice
 
-interface SlowResponse {
-  ms: number
-  invoices: Invoice[]
-}
+export const PAGE_SIZE = 5
 
-export const PAGE_SIZE = 8
-
-export const SLOW_INVOICES_URL = apiUrl('slow?ms=900')
-
-export async function fetchSlowInvoices(url = SLOW_INVOICES_URL): Promise<Invoice[]> {
-  const response = await fetch(url)
+/** Answers after 900 ms (mock/api.ts). */
+export async function fetchInvoices(): Promise<Invoice[]> {
+  const response = await fetch(apiUrl('invoices'))
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const body = (await response.json()) as SlowResponse
-  return body.invoices
+  return (await response.json()) as Invoice[]
 }
 
 /* Cache used only by the fixed variant of the network scenario. */
@@ -31,7 +24,7 @@ export function getCachedInvoices(): Invoice[] | null {
 export function prefetchInvoices(): Promise<Invoice[]> {
   if (cached) return Promise.resolve(cached)
   if (!inflight) {
-    inflight = fetchSlowInvoices()
+    inflight = fetchInvoices()
       .then((rows) => {
         cached = rows
         return rows

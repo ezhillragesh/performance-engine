@@ -1,5 +1,4 @@
 import { memo } from 'react'
-import { busyWait } from '../scenarios/busyWork'
 import { StarIcon } from '../shell/Icons'
 import type { Message } from './model'
 
@@ -7,14 +6,9 @@ interface MessageRowProps {
   message: Message
   selected: boolean
   onSelect: (id: number) => void
-  /** Opt-in Heavy mode from the Scenario Lab. */
-  heavy: boolean
 }
 
-export const MessageRow = memo(function MessageRow({ message, selected, onSelect, heavy }: MessageRowProps) {
-  // INTENTIONAL (opt-in only): Heavy mode makes every row cost 1.5ms of CPU.
-  if (heavy) busyWait(1.5)
-
+export const MessageRow = memo(function MessageRow({ message, selected, onSelect }: MessageRowProps) {
   return (
     <li className="message-row-item">
       <button

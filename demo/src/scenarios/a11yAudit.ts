@@ -1,5 +1,5 @@
 // Accessibility audit of a DOM subtree with the full unified rule set, as the DevTools
-// Accessibility tab runs it. Loaded with a dynamic import (only when the Accessibility card is
+// Accessibility tab runs it. Loaded with a dynamic import (only when the order form is
 // audited), and the two vendored rule engines are loaded lazily inside it as raw source, then
 // installed with core's wrappers — private globals, the page's own window.ace / window.axe are
 // never touched — so none of this lands in the demo's main bundle.
@@ -17,8 +17,8 @@ import {
   type AxeLike,
 } from 'performance-engine'
 
-/** Standard the card is audited against (same default as the DevTools tab). */
-export const CARD_STANDARD: A11yStandard = { profile: 'wcag', version: '2.2', level: 'AA', bestPractices: true, includeReview: true }
+/** Standard the form is audited against (same default as the DevTools tab). */
+export const AUDIT_STANDARD: A11yStandard = { profile: 'wcag', version: '2.2', level: 'AA', bestPractices: true, includeReview: true }
 
 interface Engines {
   ace: AceLike
@@ -54,9 +54,9 @@ function loadEngines(): Promise<Engines> {
  */
 export async function auditSubtree(root: Element, onPartial?: (report: A11yReport) => void): Promise<A11yReport> {
   const inspect = runDetached(() => runA11yAudit(root))
-  onPartial?.(mergeA11yReports([inspect], { standard: CARD_STANDARD }))
+  onPartial?.(mergeA11yReports([inspect], { standard: AUDIT_STANDARD }))
   const { ace, axe } = await loadEngines()
-  const axeReport = await runDetached(() => runAxeAudit(axe, root, { standard: CARD_STANDARD }))
-  const ibmReport = await runDetached(() => runIbmAudit(ace, root, { standard: CARD_STANDARD }))
-  return mergeA11yReports([inspect, axeReport, ibmReport], { standard: CARD_STANDARD })
+  const axeReport = await runDetached(() => runAxeAudit(axe, root, { standard: AUDIT_STANDARD }))
+  const ibmReport = await runDetached(() => runIbmAudit(ace, root, { standard: AUDIT_STANDARD }))
+  return mergeA11yReports([inspect, axeReport, ibmReport], { standard: AUDIT_STANDARD })
 }

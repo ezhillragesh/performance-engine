@@ -20,7 +20,7 @@ export const Sidebar = memo(function Sidebar({ view, onViewChange, counts }: Sid
         </span>
         <span className="sidebar__account-text">
           <span className="truncate">Alex Kim</span>
-          <span className="truncate text-secondary">alex@northstar.app</span>
+          <span className="truncate text-secondary">alex@example.com</span>
         </span>
       </div>
     </aside>

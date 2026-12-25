@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { busyWait } from './busyWork'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
-const RUN_MS = 5000
+const RUN_MS = 3000
 const TICK_MS = 200
 
 /** Module-level constant: the chart's props are referentially identical on every tick. */
@@ -42,7 +42,7 @@ function ExpensiveChart({ series, label }: { series: readonly number[]; label: s
 /** Fixed: same component behind React.memo; props are stable, so ticks skip it entirely. */
 const ExpensiveChartMemo = memo(ExpensiveChart)
 
-function TickingDashboard({ running, fixed }: { running: boolean; fixed: boolean }) {
+function Dashboard({ running, fixed }: { running: boolean; fixed: boolean }) {
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
@@ -54,7 +54,7 @@ function TickingDashboard({ running, fixed }: { running: boolean; fixed: boolean
   return (
     <div className="ticker">
       <p className="stage-caption tabular">
-        Parent tick <strong>{tick}</strong>
+        Parent updates <strong>{tick}</strong>
       </p>
       {fixed ? (
         <ExpensiveChartMemo series={SERIES} label="Weekly throughput" />
@@ -65,60 +65,36 @@ function TickingDashboard({ running, fixed }: { running: boolean; fixed: boolean
   )
 }
 
-export function WastedRendersScenario() {
+export function DashboardPage() {
   const [fixed, setFixed] = useState(false)
   const [running, setRunning] = useState(false)
-  const [continuous, setContinuous] = useState(false)
   const stopTimer = useRef<number | undefined>(undefined)
-  const run = useScenarioRun({ issueTypes: ['wasted-render'], components: ['ExpensiveChart'] }, { timeoutMs: 7000 })
 
   useEffect(() => () => window.clearTimeout(stopTimer.current), [])
 
-  const onRun = () => {
-    run.begin()
+  const onRun = (fixed: boolean) => {
+    beginRun('wasted-renders', { expectation: { issueTypes: ['wasted-render'], components: ['ExpensiveChart'] }, fixed })
     setRunning(true)
     window.clearTimeout(stopTimer.current)
     stopTimer.current = window.setTimeout(() => setRunning(false), RUN_MS)
   }
 
-  // Harness, not the problem under test: the card re-renders when its badge
-  // changes; a memoized stage element keeps that from re-running the
+  // Harness, not the problem under test: the page around it re-renders when a
+  // button is pressed; a memoized stage element keeps that from re-running the
   // deliberately expensive children at an arbitrary later moment.
-  const stage = useMemo(() => <TickingDashboard running={running} fixed={fixed} />, [running, fixed])
-
-  const toggleContinuous = () => {
-    window.clearTimeout(stopTimer.current)
-    if (continuous) {
-      setContinuous(false)
-      setRunning(false)
-      return
-    }
-    run.begin()
-    setContinuous(true)
-    setRunning(true)
-  }
+  const stage = useMemo(() => <Dashboard running={running} fixed={fixed} />, [running, fixed])
 
   return (
     <ScenarioCard
       id="wasted-renders"
-      index={6}
-      title="Wasted renders"
-      issueTypes={['wasted-render']}
-      description="A parent ticks every 200ms; its ExpensiveChart child gets identical props but is not memoized."
-      expectation="Wasted render on ExpensiveChart: many re-renders with no prop, state or context change, ~4ms each."
-      fixDescription="ExpensiveChart is wrapped in React.memo with stable props, so the parent's ticks skip it."
-      status={run.status}
-      match={run.match}
+      title="A chart re-renders for nothing"
+      problem="Its parent updates every 200 ms. The chart gets the same props and renders anyway."
+      fix="The chart is wrapped in React.memo, so its parent’s updates skip it."
+      runLabel="Update for 3 s"
       onRun={onRun}
-      runLabel="Tick for 5s"
-      busy={running && !continuous}
+      busy={running}
       fixed={fixed}
-      onToggleFixed={() => setFixed((value) => !value)}
-      actions={
-        <button type="button" className="button button--ghost" aria-pressed={continuous} onClick={toggleContinuous}>
-          {continuous ? 'Stop ticking' : 'Tick continuously'}
-        </button>
-      }
+      onFixedChange={setFixed}
     >
       {stage}
     </ScenarioCard>

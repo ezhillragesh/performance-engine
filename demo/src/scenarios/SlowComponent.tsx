@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { busyWait } from './busyWork'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
 /** More than twice the 16ms component budget, so a single render is enough evidence. */
 const RENDER_COST_MS = 36
@@ -50,42 +50,36 @@ function widgetBody(forecast: string, refreshes: number) {
   )
 }
 
-export function SlowComponentScenario() {
+export function ForecastPage() {
   const [fixed, setFixed] = useState(false)
   const [refreshes, setRefreshes] = useState(0)
-  const run = useScenarioRun({ issueTypes: ['slow-component'], components: ['SlowWidget'] })
 
-  const onRun = () => {
-    run.begin()
+  const onRun = (fixed: boolean) => {
+    beginRun('slow-component', { expectation: { issueTypes: ['slow-component'], components: ['SlowWidget'] }, fixed })
     setRefreshes((count) => count + 1)
   }
 
   // Harness, not the problem under test: the widget mounts on the first Run (opening the
-  // Lab must not render it), and the memoized stage keeps badge updates from re-rendering it.
+  // page must not render it), and the memoized stage keeps badge updates from re-rendering it.
   const stage = useMemo(() => {
-    if (refreshes === 0) return <p className="stage-caption">The widget renders when you press Run.</p>
+    if (refreshes === 0) return <p className="stage-caption">The forecast is not on the page yet.</p>
     return fixed ? <SlowWidgetFixed refreshes={refreshes} /> : <SlowWidget refreshes={refreshes} />
   }, [fixed, refreshes])
 
   return (
     <ScenarioCard
       id="slow-component"
-      index={7}
-      title="Slow component"
-      issueTypes={['slow-component']}
-      description="SlowWidget performs a 36ms computation during render, every time it renders."
-      expectation={
+      title="One component takes 36 ms to render"
+      problem={
         __REACT_RENDER_TIMING__
-          ? 'Slow component: each SlowWidget render takes ~36ms, more than twice the 16ms component budget.'
-          : 'Slow component needs render durations, which React’s plain production build does not record. This build cannot show it: use npm run dev or the default (profiling) build.'
+          ? 'It recalculates its forecast during every render.'
+          : 'This build of React records no render times, so the engine cannot report it here.'
       }
-      fixDescription="The forecast is computed once after paint and cached by dataset, so renders only read it and stay well under 1ms."
-      status={run.status}
-      match={run.match}
+      fix="The forecast is calculated once after paint and cached, so renders only read it."
+      runLabel="Render forecast"
       onRun={onRun}
-      runLabel="Render widget"
       fixed={fixed}
-      onToggleFixed={() => setFixed((value) => !value)}
+      onFixedChange={setFixed}
     >
       {stage}
     </ScenarioCard>

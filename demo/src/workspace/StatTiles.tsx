@@ -15,13 +15,13 @@ export const StatTiles = memo(function StatTiles({ unread, starred, openTasks, s
     { label: 'Showing', value: showing },
   ]
   return (
-    <dl className="stat-tiles">
+    <ul className="stat-tiles">
       {tiles.map((tile) => (
-        <div key={tile.label} className="stat-tile">
-          <dt className="stat-tile__label">{tile.label}</dt>
-          <dd className="stat-tile__value tabular">{tile.value}</dd>
-        </div>
+        <li key={tile.label} className="stat-tile">
+          <span className="stat-tile__label">{tile.label}</span>
+          <span className="stat-tile__value tabular">{tile.value}</span>
+        </li>
       ))}
-    </dl>
+    </ul>
   )
 })

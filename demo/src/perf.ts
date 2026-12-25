@@ -1,14 +1,12 @@
 /**
- * Perf Engine bootstrap.
+ * performance-engine bootstrap.
  *
- * This module MUST be the first import of `main.tsx`: `instrumentReact()`
- * installs (or chains) `__REACT_DEVTOOLS_GLOBAL_HOOK__`, and React registers
- * with that hook when `react-dom` is first evaluated. ES modules evaluate in
- * import order, so importing this file before `react-dom/client` guarantees
- * the hook exists when React loads.
+ * This module must be evaluated before `react-dom`: `instrumentReact()` installs (or
+ * chains) `__REACT_DEVTOOLS_GLOBAL_HOOK__`, and React registers with that hook when
+ * `react-dom` is first evaluated. ES modules evaluate in import order (see main.tsx).
  *
- * The DevTools bridge is started by `initPerfEngine` itself (see
- * docs/PROTOCOL.md) — the demo never posts messages to the extension.
+ * The DevTools bridge is started by `initPerfEngine` itself (docs/PROTOCOL.md); the demo
+ * never posts messages to the extension.
  */
 import { initPerfEngine, instrumentReact } from 'performance-engine'
 import type { PerfEngineSession } from 'performance-engine'
@@ -20,14 +18,17 @@ declare global {
   }
 }
 
-// EngineStatus renders the engine's own live counters. Recording its renders
-// would feed those counters (each tick's re-render adds events, which changes
-// the count, which re-renders it on the next tick) and put demo chrome into
-// the traces it is trying to show.
-instrumentReact({ ignore: ['EngineStatus'] })
+/**
+ * The page's own reporting UI. It renders because the engine reported something, so
+ * recording it would put the demo's chrome into the traces it is showing.
+ */
+const REPORTING_UI = ['ScenarioCard', 'Diagnosis', 'Lanes', 'RailState', 'CopyButton', 'AuditFindings']
+
+instrumentReact({ ignore: REPORTING_UI })
 
 export const session: PerfEngineSession = initPerfEngine({
-  analysisIntervalMs: 1500,
+  // Shorter than the default 2s: a visitor is waiting for the diagnosis.
+  analysisIntervalMs: 750,
   budgets: {
     interactionLatencyMs: 200,
     longTaskMs: 50,

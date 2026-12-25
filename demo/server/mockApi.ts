@@ -20,7 +20,7 @@ export function handleMockApi(req: IncomingMessage, res: ServerResponse, basePat
   const route = apiRoute(url.pathname, basePath)
   if (!route) return false
 
-  const { status, body, delayMs } = resolveMockRequest(req.method ?? 'GET', route, url.searchParams)
+  const { status, body, delayMs } = resolveMockRequest(req.method ?? 'GET', route)
   setTimeout(() => {
     res.statusCode = status
     for (const [name, value] of Object.entries(MOCK_HEADERS)) res.setHeader(name, value)
@@ -37,7 +37,7 @@ async function bundleWorker(): Promise<string> {
     build: {
       write: false,
       minify: true,
-      lib: { entry: SW_ENTRY, formats: ['iife'], name: 'northstarMockApi', fileName: () => MOCK_SW_FILE },
+      lib: { entry: SW_ENTRY, formats: ['iife'], name: 'demoMockApi', fileName: () => MOCK_SW_FILE },
     },
   })
   const outputs = Array.isArray(result) ? result : [result]
@@ -54,7 +54,7 @@ export function mockApiPlugin(): Plugin {
   let emitWorker = false
   let worker: Promise<string> | null = null
   return {
-    name: 'northstar-mock-api',
+    name: 'demo-mock-api',
     config() {
       return { define: { __MOCK_SW_FILE__: JSON.stringify(MOCK_SW_FILE) } }
     },

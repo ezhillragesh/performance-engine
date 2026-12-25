@@ -1,11 +1,13 @@
 import { useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { A11yReport } from 'performance-engine'
-import { a11yOutcome } from './detection'
+import { runDetached, type A11yReport } from 'performance-engine'
+import { AuditFindings } from '../diagnosis/AuditFindings'
+import { publishStatus } from '../diagnosis/store'
+import { auditIssues } from './detection'
 import { ScenarioCard } from './ScenarioCard'
 
 /**
- * Accessibility scenario for the DevTools "Accessibility" audit.
+ * The small app of the accessibility problem.
  *
  * INTENTIONAL ACCESSIBILITY PROBLEMS live in the default (broken) rendering (unified rule ids):
  *   - img without alt                     -> image-alt
@@ -18,7 +20,7 @@ import { ScenarioCard } from './ScenarioCard'
  *   - low-contrast text                   -> color-contrast (needs real layout)
  * `fixed` renders the accessible version, which must produce no errors or warnings.
  */
-export default function A11yIssues({ fixed = false }: { fixed?: boolean }) {
+function OrderForm({ fixed }: { fixed: boolean }) {
   const uid = useId()
   return fixed ? <AccessibleVersion uid={uid} /> : <BrokenVersion />
 }
@@ -122,7 +124,7 @@ function AccessibleVersion({ uid }: { uid: string }) {
 }
 
 interface AuditResult {
-  /** Variant that was audited; a result for the other variant is stale. */
+  /** Version that was audited; a result for the other version is stale. */
   fixed: boolean
   report: A11yReport
   /** Only the fast rules have run so far; the rest of the rule set is still loading / running. */
@@ -130,64 +132,68 @@ interface AuditResult {
 }
 
 /**
- * Scenario Lab card. Unlike the perf cards its expectation is not an engine
- * insight: Run audits the card's own DOM subtree with the unified accessibility
- * rule set (the same rules the DevTools Accessibility tab runs; ./a11yAudit is
- * loaded on demand), so the badge reads "N issues found" for the broken markup
- * and "No issues ✓" once fixed.
+ * Unlike the other problems, the result is not an engine insight: Run audits the small app's own
+ * DOM with the unified accessibility rule set, the one the DevTools Accessibility tab uses.
+ * ./a11yAudit is loaded on demand.
  */
-export function A11yIssuesScenario() {
+export function OrderPage() {
   const [fixed, setFixed] = useState(false)
   const [result, setResult] = useState<AuditResult | null>(null)
-  const cardRef = useRef<HTMLElement>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const runSeq = useRef(0)
 
   // Tooling work, not the scenario under test: the audit module runs every engine detached,
   // so it is never attributed to the click's trace. Fast results show first, then the full set.
-  const audit = (variant: boolean) => {
-    const el = cardRef.current
+  const audit = (version: boolean) => {
+    const el = stageRef.current
     if (!el) return
     const seq = ++runSeq.current
     const show = (report: A11yReport, partial: boolean) => {
-      if (seq === runSeq.current) flushSync(() => setResult({ fixed: variant, report, partial }))
+      if (seq !== runSeq.current) return
+      const issues = auditIssues(report).length
+      runDetached(() => flushSync(() => setResult({ fixed: version, report, partial })))
+      publishStatus('a11y-issues', partial ? 'waiting' : issues > 0 ? (version ? 'flagged' : 'detected') : version ? 'clean' : 'missed')
     }
+    setFailure(null)
     import('./a11yAudit')
-      .then(({ auditSubtree }) => auditSubtree(el, (report) => show(report, true)))
+      .then(({ auditSubtree }) => {
+        publishStatus('a11y-issues', 'waiting')
+        return auditSubtree(el, (report) => show(report, true))
+      })
       .then((report) => show(report, false))
       .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : 'Audit failed'
-        if (seq === runSeq.current) setResult((prev) => (prev ? { ...prev, partial: false, report: { ...prev.report, error: message } } : prev))
+        if (seq !== runSeq.current) return
+        setFailure(err instanceof Error ? err.message : 'unknown error')
+        publishStatus('a11y-issues', 'idle')
       })
   }
 
-  const onToggleFixed = () => {
-    const next = !fixed
-    flushSync(() => setFixed(next))
-    // Re-audit the new markup once the card has been run at least once.
+  const onFixedChange = (next: boolean) => {
+    setFixed(next)
+    // Audit the new markup too, once the form has been audited at all.
     if (result) audit(next)
   }
 
-  const outcome = result && result.fixed === fixed ? a11yOutcome(result.report, fixed, result.partial) : null
+  const current = result && result.fixed === fixed ? result : null
+  const count = current ? auditIssues(current.report).length : 0
+  const label = !current || current.partial ? undefined : count > 0 ? `${count} issues found` : 'No issues'
 
   return (
     <ScenarioCard
       id="a11y-issues"
-      index={10}
-      title="Accessibility issues"
-      issueTypes={['a11y audit']}
-      description="Missing alt text, an unnamed icon button, an unlabeled input, duplicate ids, a skipped heading level, “click here” link text, low-contrast text and a table without headers."
-      expectation="Not a perf insight: open the Accessibility tab to see these findings. Run audits this card with the same rules and the badge counts the issues. The first run loads the rule engines, a one-time long task the perf engine reports."
-      fixDescription="Accessible markup — the audit of this card reports no issues (possible issues only a person can confirm are listed as “to review”)."
-      status={outcome?.status ?? 'idle'}
-      statusLabel={outcome?.label}
-      match={outcome?.match ?? null}
-      onRun={() => audit(fixed)}
-      runLabel="Audit card"
+      title="An order form with accessibility mistakes"
+      problem="Missing labels, skipped headings, low contrast. The audit checks this markup."
+      fix="The same form with labels, a heading order, table headers and readable contrast."
+      runLabel="Audit this form"
+      onRun={audit}
       fixed={fixed}
-      onToggleFixed={onToggleFixed}
-      cardRef={cardRef}
+      onFixedChange={onFixedChange}
+      statusLabel={label}
+      stageRef={stageRef}
+      result={<AuditFindings report={current?.report ?? null} partial={current?.partial ?? false} fixed={fixed} failure={failure} />}
     >
-      <A11yIssues fixed={fixed} />
+      <OrderForm fixed={fixed} />
     </ScenarioCard>
   )
 }

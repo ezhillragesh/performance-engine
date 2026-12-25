@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
-const ROWS = Array.from({ length: 24 }, (_, index) => ({ id: index, label: `Node ${index + 1}` }))
+const ROWS = Array.from({ length: 24 }, (_, index) => ({ id: index, label: `#${index + 1}` }))
 
 /**
  * INTENTIONAL PROBLEM: not memoized, receives the parent's `version`, and
@@ -21,7 +21,7 @@ function BurstRow({ label, version }: { label: string; version: number }) {
 
   return (
     <li className="burst-cell" data-hot={synced % 2 === 0 ? 'true' : undefined}>
-      <span className="truncate">{label}</span>
+      <span>{label}</span>
       <span className="burst-cell__meta tabular">v{version}</span>
     </li>
   )
@@ -31,29 +31,30 @@ function BurstRow({ label, version }: { label: string; version: number }) {
 const FixedBurstRow = memo(function FixedBurstRow({ label }: { label: string }) {
   return (
     <li className="burst-cell">
-      <span className="truncate">{label}</span>
+      <span>{label}</span>
     </li>
   )
 })
 
-export function RenderBurstScenario() {
+export function RowList() {
   const [version, setVersion] = useState(0)
   const [fixed, setFixed] = useState(false)
-  const run = useScenarioRun({ issueTypes: ['interaction-induced-render-burst'] })
 
-  const onRun = () => {
-    run.begin()
+  const onRun = (fixed: boolean) => {
+    beginRun('render-burst', { expectation: { issueTypes: ['interaction-induced-render-burst'] }, fixed })
     setVersion((value) => value + 1)
   }
 
-  // Harness, not the problem under test: the card re-renders when its badge
-  // changes; a memoized stage element keeps that from re-running the
+  // Harness, not the problem under test: the page around it re-renders when a
+  // button is pressed; a memoized stage element keeps that from re-running the
   // deliberately expensive children at an arbitrary later moment.
   const stage = useMemo(
     () => (
       <>
-        <p className="stage-caption tabular">Version {version}</p>
-        <ul className="burst-grid" aria-label="Burst rows">
+        <p className="stage-caption tabular">
+          Parent version <strong>{version}</strong>
+        </p>
+        <ul className="burst-grid" aria-label="Rows">
           {fixed
             ? ROWS.map((row) => <FixedBurstRow key={row.id} label={row.label} />)
             : ROWS.map((row) => <BurstRow key={row.id} label={row.label} version={version} />)}
@@ -66,18 +67,13 @@ export function RenderBurstScenario() {
   return (
     <ScenarioCard
       id="render-burst"
-      index={1}
-      title="Render burst"
-      issueTypes={['interaction-induced-render-burst']}
-      description="One click updates parent state; 24 unmemoized rows re-render and then re-render again from an effect."
-      expectation="A render burst: dozens of renders from BurstRow instances within 160ms of the click, rooted at RenderBurstScenario."
-      fixDescription="Rows are memoized and never sync state from effects, so a click renders only the parent — no burst."
-      status={run.status}
-      match={run.match}
+      title="One click renders 24 rows twice"
+      problem="Every row re-renders with its parent, then once more from an effect."
+      fix="Rows are memoized and hold no copied state, so the click renders only their parent."
+      runLabel="Update parent"
       onRun={onRun}
-      runLabel="Trigger burst"
       fixed={fixed}
-      onToggleFixed={() => setFixed((value) => !value)}
+      onFixedChange={setFixed}
     >
       {stage}
     </ScenarioCard>

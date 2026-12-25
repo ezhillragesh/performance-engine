@@ -3,22 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Northstar · Perf Engine Demo</title>
-    <meta name="description" content="A demo workspace and scenario lab that reproduces real React performance and accessibility problems on demand, so the Perf Engine and its DevTools panel can diagnose them." />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5f7" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
+    <title>performance-engine: see what made a click slow</title>
+    <meta name="description" content="Click a slow button and see the request, the renders and the cause behind it. performance-engine follows each click through your web app and suggests a fix." />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfa" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141413" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="canonical" href="https://ezhillragesh.github.io/performance-engine/" />
 
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Perf Engine" />
-    <meta property="og:title" content="Northstar · Perf Engine Demo" />
-    <meta property="og:description" content="Reproduce render bursts, keystroke loops, slow handlers, network-blocked renders and accessibility issues on demand, then watch the engine explain them." />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:site_name" content="performance-engine" />
+    <meta property="og:url" content="https://ezhillragesh.github.io/performance-engine/" />
+    <meta property="og:title" content="Click a slow button. See what made it slow." />
+    <meta property="og:description" content="performance-engine follows each click through the requests and React renders it causes, then names the one to fix. Try it on the page." />
+    <meta property="og:image" content="https://ezhillragesh.github.io/performance-engine/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A small invoice app beside its diagnosis: a slow request, the components that waited for it, the cause and a suggested fix." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Click a slow button. See what made it slow." />
+    <meta name="twitter:description" content="performance-engine follows each click through the requests and React renders it causes, then names the one to fix. Try it on the page." />
+    <meta name="twitter:image" content="https://ezhillragesh.github.io/performance-engine/og.png" />
   </head>
   <body>
     <div id="root"></div>
-    <noscript>Northstar is an interactive demo and needs JavaScript.</noscript>
+    <noscript>This page runs performance-engine in your browser and needs JavaScript. Source and documentation: https://github.com/ezhillragesh/performance-engine</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

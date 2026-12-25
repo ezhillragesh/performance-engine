@@ -1,14 +1,14 @@
 import { memo, useEffect, useRef, useState, type RefObject } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { simulateTyping } from '../lib/simulateTyping'
 import { busyWait } from './busyWork'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
 const SAMPLE_TEXT = 'performance budget'
 
 /*
  * INTENTIONAL PROBLEM: each dependent panel burns ~3ms of CPU per render of
- * non-empty text (an empty field is free, so opening the Lab costs nothing).
+ * non-empty text (an empty field is free, so opening the page costs nothing).
  */
 
 function panelWork(text: string): void {
@@ -74,11 +74,11 @@ function useDebouncedValue<T>(value: T, delayMs: number, enabled: boolean): T {
 }
 
 /**
- * Memoized harness (not part of the problem): the card's own "busy" state
+ * Memoized harness (not part of the problem): the page's own "busy" state
  * must not re-render the expensive panels, or the Run click itself would show
  * up as a render burst. Keystrokes still re-render everything below.
  */
-const KeystrokeWorkbench = memo(function KeystrokeWorkbench({
+const TextStats = memo(function TextStats({
   fixed,
   inputRef,
 }: {
@@ -96,7 +96,7 @@ const KeystrokeWorkbench = memo(function KeystrokeWorkbench({
           ref={inputRef}
           className="input"
           type="text"
-          name="keystroke-sample"
+          name="note"
           value={text}
           onChange={(event) => setText(event.target.value)}
           placeholder="Start typing…"
@@ -109,16 +109,15 @@ const KeystrokeWorkbench = memo(function KeystrokeWorkbench({
   )
 })
 
-export function KeystrokeLoopScenario() {
+export function TextPage() {
   const [fixed, setFixed] = useState(false)
   const [typing, setTyping] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const run = useScenarioRun({ issueTypes: ['keystroke-render-loop'] })
 
-  const onRun = () => {
+  const onRun = (fixed: boolean) => {
     const input = inputRef.current
     if (!input) return
-    run.begin()
+    beginRun('keystroke-loop', { expectation: { issueTypes: ['keystroke-render-loop'] }, fixed, typing: true })
     setTyping(true)
     void simulateTyping(input, SAMPLE_TEXT, 70).then(() => setTyping(false))
   }
@@ -126,21 +125,16 @@ export function KeystrokeLoopScenario() {
   return (
     <ScenarioCard
       id="keystroke-loop"
-      index={2}
-      title="Keystroke render loop"
-      issueTypes={['keystroke-render-loop']}
-      description="Every keystroke updates state that feeds four derived panels, each doing ~3ms of real CPU work."
-      expectation="Keystroke render loop on the input: every keystroke re-renders Panels and its four children (~12ms of work) within 120ms."
-      fixDescription="Panels are memoized and read a 300ms-debounced value, so a keystroke renders only the input."
-      status={run.status}
-      match={run.match}
+      title="Typing re-renders four panels"
+      problem="Each keystroke recalculates four summaries, about 3 ms of work apiece."
+      fix="The panels are memoized and wait until typing pauses for 300 ms."
+      runLabel="Type for me"
       onRun={onRun}
-      runLabel="Simulate typing"
       busy={typing}
       fixed={fixed}
-      onToggleFixed={() => setFixed((value) => !value)}
+      onFixedChange={setFixed}
     >
-      <KeystrokeWorkbench fixed={fixed} inputRef={inputRef} />
+      <TextStats fixed={fixed} inputRef={inputRef} />
     </ScenarioCard>
   )
 }

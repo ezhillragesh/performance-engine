@@ -1,3 +1,5 @@
+import { memo } from 'react'
+
 interface ToggleProps {
   pressed: boolean
   onChange: (next: boolean) => void
@@ -6,7 +8,7 @@ interface ToggleProps {
 }
 
 /** iOS-style switch rendered as a toggle button (`aria-pressed`). */
-export function Toggle({ pressed, onChange, label, hint }: ToggleProps) {
+export const Toggle = memo(function Toggle({ pressed, onChange, label, hint }: ToggleProps) {
   return (
     <button type="button" className="toggle" aria-pressed={pressed} onClick={() => onChange(!pressed)} title={hint}>
       <span className="toggle__track" aria-hidden="true">
@@ -18,4 +20,4 @@ export function Toggle({ pressed, onChange, label, hint }: ToggleProps) {
       </span>
     </button>
   )
-}
+})

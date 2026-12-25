@@ -31,7 +31,7 @@ self.addEventListener('fetch', (event) => {
   const route = apiRoute(url.pathname, new URL(self.registration.scope).pathname)
   if (!route) return
 
-  const { status, body, delayMs } = resolveMockRequest(event.request.method, route, url.searchParams)
+  const { status, body, delayMs } = resolveMockRequest(event.request.method, route)
   event.respondWith(
     new Promise<Response>((resolve) => {
       setTimeout(() => resolve(new Response(JSON.stringify(body), { status, headers: MOCK_HEADERS })), delayMs)

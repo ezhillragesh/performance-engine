@@ -1,0 +1,615 @@
+/* The bench: list of problems, the small app with the problem, and the diagnosis. */
+
+.problems {
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  /* One row per problem; the last row takes whatever height the bench needs beyond the list. */
+  grid-template-rows: repeat(10, auto) 1fr;
+  column-gap: var(--space-6);
+  scroll-margin-top: var(--space-4);
+}
+
+.problems__item {
+  display: contents;
+}
+
+.problems__link {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.problems__link:hover {
+  color: var(--color-text);
+}
+
+.problems__link[aria-current] {
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.rail-state {
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.problems__bench {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  min-width: 0;
+}
+
+.problem {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: 100%;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-container);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
+.problem__app {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-6);
+  border-right: 1px solid var(--color-line);
+  background: var(--color-sunken);
+}
+
+.problem__header {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* Room for the longer of the two sentences, so switching versions moves nothing. */
+.problem__header p {
+  min-height: 60px;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  color: var(--color-text-2);
+}
+
+.problem__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1;
+  min-height: 278px;
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.stage-caption {
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-2);
+}
+
+.stage-caption strong {
+  color: var(--color-text);
+}
+
+.status-badge {
+  font-size: var(--text-sm);
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--color-text-2);
+}
+
+.status-badge[data-tone='bad'] {
+  color: var(--color-bad);
+}
+
+.status-badge[data-tone='good'] {
+  color: var(--color-good);
+}
+
+/* ── Diagnosis ───────────────────────────────────────────── */
+
+.diagnosis {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-6);
+}
+
+.diagnosis__meta,
+.diagnosis__axis {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-2);
+}
+
+.diagnosis__meta code {
+  line-height: 1;
+}
+
+.diagnosis__meta h3 {
+  font: inherit;
+}
+
+.diagnosis__message {
+  min-height: 48px;
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--text-lg);
+  line-height: 24px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.diagnosis__axis {
+  padding-bottom: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.diagnosis__fixed {
+  margin-top: var(--space-3);
+}
+
+.diagnosis__try {
+  display: flex;
+  align-items: center;
+  height: 79px;
+  border-top: 1px solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.lanes {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: minmax(0, 11fr) minmax(0, 14fr) 56px;
+  align-items: center;
+  gap: var(--space-3);
+  height: 26px;
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+.lane__name {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.lane__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane__count {
+  flex: none;
+  color: var(--color-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.lane__ms {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.lane__track {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  animation: draw 240ms ease-out;
+}
+
+.lane__track i {
+  position: absolute;
+  height: 100%;
+  min-width: 2px;
+  border-radius: var(--radius-bar);
+  background: var(--color-render);
+}
+
+.lane[data-kind='interaction'] i {
+  background: var(--color-interaction);
+}
+
+.lane[data-kind='main'] i {
+  background: var(--color-main);
+}
+
+.lane[data-kind='network'] i {
+  background: var(--color-network);
+}
+
+@keyframes draw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+.diagnosis__why {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  min-height: 148px;
+  padding: var(--space-4) 0;
+  font-size: var(--text-sm);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.diagnosis__why h4 {
+  font-weight: 400;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-2);
+}
+
+.diagnosis__actions {
+  min-height: var(--control-height);
+  margin-top: auto;
+}
+
+.findings {
+  flex: 1;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.findings li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 6px 0;
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.findings__wcag {
+  flex: none;
+  color: var(--color-text-2);
+}
+
+.diagnosis__note {
+  padding-top: var(--space-3);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-2);
+}
+
+/* ── Inside the small apps ───────────────────────────────── */
+
+.invoice-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.invoice-summary li {
+  display: grid;
+}
+
+.invoice-summary span {
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--color-text-2);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+}
+
+.pager__label {
+  font-size: var(--text-xs);
+  color: var(--color-text-2);
+}
+
+.slider-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.slider-field__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+.slider-field__row label {
+  color: var(--color-text-2);
+}
+
+.mini-metric-grid {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.mini-metric {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.mini-metric__label {
+  color: var(--color-text-2);
+}
+
+.mini-metric__value {
+  white-space: nowrap;
+}
+
+.burst-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.burst-cell {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-bar);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+.burst-cell[data-hot] {
+  background: var(--color-sunken);
+}
+
+.burst-cell__meta {
+  color: var(--color-text-2);
+}
+
+.ticker,
+.thrash,
+.widget {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.sparkline {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sparkline svg {
+  width: 100%;
+  height: 72px;
+}
+
+.thrash__track {
+  width: 72px;
+  padding: 3px;
+  border: 1px solid var(--color-line-control);
+  border-radius: var(--radius-control);
+}
+
+.thrash__knob {
+  display: block;
+  width: 32px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--color-text);
+}
+
+.thrash__track[data-side='right'] .thrash__knob {
+  transform: translateX(32px);
+}
+
+.widget__value {
+  font-size: var(--text-xl);
+  line-height: 30px;
+  font-weight: 600;
+}
+
+.request-list {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.request-list__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px 56px;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.request-list__ms {
+  text-align: right;
+}
+
+.city-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.a11y-demo {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+
+.a11y-demo h2 {
+  font-size: var(--text-md);
+}
+
+.a11y-demo h3,
+.a11y-demo h4 {
+  font-size: var(--text-sm);
+}
+
+.a11y-demo input {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-line-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.a11y-demo__group {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+}
+
+.a11y-demo__group legend {
+  padding: 0;
+}
+
+.a11y-demo__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.a11y-demo__table caption,
+.a11y-demo__table th {
+  font-weight: 600;
+  text-align: left;
+}
+
+.a11y-demo__table td,
+.a11y-demo__table th {
+  padding: 2px 0;
+  border-top: 1px solid var(--color-line);
+}
+
+/* The same height for every problem, so choosing one moves nothing below. */
+@media (min-width: 1240px) {
+  .problem {
+    min-height: 578px;
+  }
+}
+
+/* ── Narrower screens ────────────────────────────────────── */
+
+/* The app above, the diagnosis below it. */
+@media (max-width: 1239px) {
+  .lane {
+    grid-template-columns: minmax(0, 14fr) minmax(0, 13fr) 56px;
+  }
+
+  .problem {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .problem__app {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .problem__header p {
+    min-height: 40px;
+  }
+
+  .diagnosis__message {
+    min-height: 72px;
+  }
+
+  .diagnosis__why {
+    min-height: 188px;
+  }
+}
+
+/* An accordion: each problem opens under its own name. */
+@media (max-width: 767px) {
+  .problems {
+    display: block;
+    border-top: 1px solid var(--color-line);
+  }
+
+  .problems__item {
+    display: block;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .problems__link {
+    min-height: 48px;
+    padding: 0;
+    font-size: var(--text-md);
+  }
+
+  .problems__link[aria-current] {
+    background: none;
+  }
+
+  .problem {
+    height: auto;
+    margin-bottom: var(--space-4);
+  }
+
+  .problem__app,
+  .diagnosis {
+    padding: var(--space-4);
+  }
+
+  .problem__header p {
+    min-height: 40px;
+  }
+
+  .diagnosis__message {
+    min-height: 96px;
+  }
+
+  [data-scenario='slow-network'] .diagnosis__message {
+    min-height: 72px;
+  }
+
+  .lane {
+    grid-template-columns: minmax(0, 18fr) minmax(0, 9fr) 48px;
+    gap: var(--space-2);
+  }
+
+  .diagnosis__why {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    min-height: 240px;
+  }
+}

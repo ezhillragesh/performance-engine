@@ -14,8 +14,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
       const page = await browser.newPage()
       await page.goto(`${baseURL}#workspace`)
       await page.locator('.message-row').first().waitFor({ timeout: 60_000 })
-      // Also pull in the Accessibility card's lazy chunks.
-      await page.goto(`${baseURL}#lab`)
+      // Also pull in the lazy chunks of the accessibility audit.
+      await page.goto(`${baseURL}#a11y-issues`)
       await page.locator('article[data-scenario="a11y-issues"] [data-scenario-run]').click()
       await page.locator('article[data-scenario="a11y-issues"] .status-badge', { hasText: /found$/ }).waitFor({ timeout: 60_000 })
       await page.close()

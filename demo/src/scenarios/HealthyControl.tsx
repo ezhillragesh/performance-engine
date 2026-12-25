@@ -1,7 +1,7 @@
 import { memo, useDeferredValue, useMemo, useRef, useState, type RefObject } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { simulateTyping } from '../lib/simulateTyping'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
 const CITIES = ['Amsterdam', 'Berlin', 'Chennai', 'Dublin', 'Helsinki', 'Kyoto', 'Lisbon', 'Montréal', 'Oslo', 'Seoul', 'Sydney', 'Zürich']
 
@@ -26,7 +26,7 @@ const HealthySearch = memo(function HealthySearch({ inputRef }: { inputRef: RefO
           ref={inputRef}
           className="input"
           type="text"
-          name="city-filter"
+          name="city"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Type a city…"
@@ -46,15 +46,14 @@ const HealthySearch = memo(function HealthySearch({ inputRef }: { inputRef: RefO
   )
 })
 
-export function HealthyControlScenario() {
+export function HealthyPage() {
   const [typing, setTyping] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const run = useScenarioRun({ issueTypes: [], components: ['Healthy'] }, { expectNone: true, timeoutMs: 5000 })
 
   const onRun = () => {
     const input = inputRef.current
     if (!input) return
-    run.begin()
+    beginRun('healthy', { expectation: { issueTypes: [], components: ['Healthy'] }, fixed: false, typing: true, expectNone: true })
     setTyping(true)
     void simulateTyping(input, 'lisbon', 160).then(() => setTyping(false))
   }
@@ -62,15 +61,14 @@ export function HealthyControlScenario() {
   return (
     <ScenarioCard
       id="healthy"
-      index={9}
-      title="Healthy control"
-      issueTypes={['none expected']}
-      description="Local state, memoized siblings and a deferred filter — the way the other scenarios look once fixed."
-      expectation="Nothing. After 5 seconds the badge reads “No issues ✓”; any insight naming a Healthy* component turns it red."
-      status={run.status}
-      match={run.match}
+      title="Nothing is wrong here"
+      problem={
+        <>
+          A filter built well, so nothing should be reported. There is also <a href="#workspace">a whole healthy app</a>.
+        </>
+      }
+      runLabel="Type for me"
       onRun={onRun}
-      runLabel="Simulate typing"
       busy={typing}
     >
       <HealthySearch inputRef={inputRef} />

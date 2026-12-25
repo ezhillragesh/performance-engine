@@ -9,11 +9,23 @@ interface MessageListProps {
   load: LoadState
   onSelect: (id: number) => void
   onRetry: () => void
-  heavy: boolean
   emptyHint: string
 }
 
 const SKELETON_ROWS = [0, 1, 2, 3, 4, 5]
+
+/** Filtering builds a new array each time; the same messages in it need no new render. */
+function sameList(before: MessageListProps, after: MessageListProps): boolean {
+  return (
+    before.selectedId === after.selectedId &&
+    before.load === after.load &&
+    before.onSelect === after.onSelect &&
+    before.onRetry === after.onRetry &&
+    before.emptyHint === after.emptyHint &&
+    before.messages.length === after.messages.length &&
+    before.messages.every((message, index) => message === after.messages[index])
+  )
+}
 
 export const MessageList = memo(function MessageList({
   messages,
@@ -21,7 +33,6 @@ export const MessageList = memo(function MessageList({
   load,
   onSelect,
   onRetry,
-  heavy,
   emptyHint,
 }: MessageListProps) {
   let body
@@ -64,7 +75,6 @@ export const MessageList = memo(function MessageList({
             message={message}
             selected={message.id === selectedId}
             onSelect={onSelect}
-            heavy={heavy}
           />
         ))}
       </ul>
@@ -76,4 +86,4 @@ export const MessageList = memo(function MessageList({
       {body}
     </section>
   )
-})
+}, sameList)

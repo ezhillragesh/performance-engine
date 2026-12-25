@@ -1,41 +1,23 @@
 /**
  * Where the mock API lives and how it is reached.
  *
- * Dev: the Vite middleware answers `api/*` (server/mockApi.ts).
- * Production build: a Service Worker built from mock/sw.ts answers the same
- * requests in the browser, so the static site works on any host. Either way
- * the page makes real fetch/XHR requests that the engine's network tracker sees.
+ *   dev server        Vite middleware (server/mockApi.ts), real HTTP
+ *   production build  Service Worker built from mock/sw.ts, once it controls the page
+ *   no worker (yet)   ./mockFetch answers inside the page
+ *
+ * In every case the page calls `fetch()` and waits for a real asynchronous response,
+ * so the engine's network tracker measures it the same way.
  */
 const BASE = import.meta.env.BASE_URL
-/** Injected by server/mockApi.ts (`define`), so the client never bundles the mock data module. */
+/** Injected by server/mockApi.ts (`define`). */
 const MOCK_SW_FILE = __MOCK_SW_FILE__
 
-/** Absolute path of an API endpoint below the app's base URL, e.g. `apiUrl('slow?ms=900')`. */
+/** Absolute path of an API endpoint below the app's base URL, e.g. `apiUrl('invoices')`. */
 export function apiUrl(endpoint: string): string {
   return `${BASE}api/${endpoint}`
 }
 
-/** Longest we hold the first render waiting for the worker; the app still renders (and can retry) after it. */
-const CONTROL_TIMEOUT_MS = 4000
-
-function waitForController(container: ServiceWorkerContainer): Promise<void> {
-  if (container.controller) return Promise.resolve()
-  return new Promise((resolve) => {
-    const done = () => {
-      window.clearTimeout(timer)
-      container.removeEventListener('controllerchange', done)
-      resolve()
-    }
-    const timer = window.setTimeout(done, CONTROL_TIMEOUT_MS)
-    container.addEventListener('controllerchange', done)
-  })
-}
-
-/**
- * Makes sure `api/*` requests will be answered before the app renders.
- * Never rejects: without Service Workers the app renders and shows its
- * normal "couldn't load" states.
- */
+/** Registers the worker in the background. Rendering never waits for it, and it never rejects. */
 export async function startMockApi(): Promise<void> {
   if (!('serviceWorker' in navigator)) return
   const container = navigator.serviceWorker
@@ -49,12 +31,10 @@ export async function startMockApi(): Promise<void> {
       return
     }
     const registration = await container.register(`${BASE}${MOCK_SW_FILE}`, { scope: BASE })
-    if (container.controller) return
-    // First visit: the worker claims the page on activation. Hard reload: the
-    // page bypassed an already-active worker, so ask it to claim us.
-    registration.active?.postMessage('claim')
-    await waitForController(container)
+    // First visit: the worker claims the page on activation. Hard reload: the page
+    // bypassed an already-active worker, so ask it to claim us.
+    if (!container.controller) registration.active?.postMessage('claim')
   } catch {
-    // Unsupported or blocked (e.g. some private modes): render anyway.
+    // Unsupported or blocked: ./mockFetch keeps answering.
   }
 }

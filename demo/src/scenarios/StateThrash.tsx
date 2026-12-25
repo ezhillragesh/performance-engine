@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { beginRun } from '../diagnosis/store'
 import { ScenarioCard } from './ScenarioCard'
-import { useScenarioRun } from './useScenarioRun'
 
 const THRASH_DURATION_MS = 500
 const FIGHT_INTERVAL_MS = 25
@@ -42,7 +42,7 @@ function ThrashMeter({ active }: { active: boolean }) {
 /** Fixed: the displayed side is derived from a single source of truth — no competing writers. */
 function ThrashMeterFixed({ active }: { active: boolean }) {
   const side: Side = active ? 'right' : 'left'
-  return <MeterView side={side} caption={active ? 'Settled (derived)' : 'Idle'} />
+  return <MeterView side={side} caption={active ? 'Settled' : 'Idle'} />
 }
 
 function MeterView({ side, caption }: { side: Side; caption: string }) {
@@ -56,16 +56,15 @@ function MeterView({ side, caption }: { side: Side; caption: string }) {
   )
 }
 
-export function StateThrashScenario() {
+export function SwitchPage() {
   const [fixed, setFixed] = useState(false)
   const [active, setActive] = useState(false)
   const stopTimer = useRef<number | undefined>(undefined)
-  const run = useScenarioRun({ issueTypes: ['state-thrashing'], components: ['ThrashMeter'] })
 
   useEffect(() => () => window.clearTimeout(stopTimer.current), [])
 
-  const onRun = () => {
-    run.begin()
+  const onRun = (fixed: boolean) => {
+    beginRun('state-thrash', { expectation: { issueTypes: ['state-thrashing'], components: ['ThrashMeter'] }, fixed })
     setActive(true)
     window.clearTimeout(stopTimer.current)
     stopTimer.current = window.setTimeout(() => setActive(false), THRASH_DURATION_MS)
@@ -74,19 +73,14 @@ export function StateThrashScenario() {
   return (
     <ScenarioCard
       id="state-thrash"
-      index={5}
-      title="State thrashing"
-      issueTypes={['state-thrashing']}
-      description="Two effects fight over one value via setTimeout(…, 25) for half a second after Run."
-      expectation="State thrashing on ThrashMeter: ~20 renders within 500ms with ~25ms between them."
-      fixDescription="The value is derived from one piece of state, so it changes exactly once per run."
-      status={run.status}
-      match={run.match}
+      title="Two effects fight over one value"
+      problem="Each effect undoes the other every 25 ms, for half a second."
+      fix="The value is derived from one piece of state, so it changes once per run."
+      runLabel="Flip the switch"
       onRun={onRun}
-      runLabel="Start the fight"
       busy={active}
       fixed={fixed}
-      onToggleFixed={() => setFixed((value) => !value)}
+      onFixedChange={setFixed}
     >
       {fixed ? <ThrashMeterFixed active={active} /> : <ThrashMeter active={active} />}
     </ScenarioCard>

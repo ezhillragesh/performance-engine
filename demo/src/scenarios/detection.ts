@@ -1,19 +1,17 @@
-import type { A11yReport, Insight, IssueType } from 'performance-engine'
-import type { ScenarioStatus } from './useScenarioRun'
+import type { A11yReport, Insight, IssueType, Severity } from 'performance-engine'
 
 export interface Expectation {
-  /** Insight types this scenario is designed to produce. Empty = "any type" (used by the healthy control). */
+  /** Insight types this scenario is designed to produce, best explanation first. Empty = any type (healthy control). */
   issueTypes: IssueType[]
   /**
    * Optional component-name fragments. When set, an insight only counts if its
    * source / root / affected components mention one of them. Used for
-   * component-scoped rules so another scenario cannot satisfy this card.
+   * component-scoped rules so another scenario cannot satisfy this one.
    */
   components?: string[]
 }
 
 export interface RunMarker {
-  id: number
   /** `performance.now()` when the run started (same clock as insight windows). */
   startedAt: number
   /** Insight ids that already existed when the run started. */
@@ -42,59 +40,23 @@ export function matchesExpectation(insight: Insight, expectation: Expectation, r
   return isAfterRun(insight, run)
 }
 
-/**
- * Returns a label for the earliest matching insight, or null. Strings keep
- * selector results primitive.
- *
- * The label must be stable across analysis ticks: messages of aggregate
- * insights (slow-component, wasted-render…) change as counts grow, and a
- * changing selector result re-renders the scenario card — which, for cards
- * whose stage holds the deliberately slow component, re-runs that slow render
- * on every tick and pollutes whatever the user does next.
- */
-export function findMatch(insights: Insight[], expectation: Expectation, run: RunMarker | null): string | null {
-  if (!run) return null
-  let hit: Insight | undefined
-  let hitStart = Infinity
+const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3 }
+
+/** The insight to show for a run: expected type order first, then severity. */
+export function findInsight(insights: readonly Insight[], expectation: Expectation, run: RunMarker): Insight | null {
+  const rank = (insight: Insight) => {
+    const type = expectation.issueTypes.indexOf(insight.issueType)
+    return (type < 0 ? 0 : type) * 10 + SEVERITY_RANK[insight.severity]
+  }
+  let best: Insight | null = null
   for (const insight of insights) {
     if (!matchesExpectation(insight, expectation, run)) continue
-    const start = insight.metadata?.timeWindowStart ?? Infinity
-    if (!hit || start < hitStart) {
-      hit = insight
-      hitStart = start
-    }
+    if (!best || rank(insight) < rank(best)) best = insight
   }
-  return hit ? `${hit.issueType} · ${hit.source}` : null
+  return best
 }
 
-// ── Non-insight scenarios (catalog `detect: 'a11y'`) ─────────────────
-
-export interface A11yOutcome {
-  status: ScenarioStatus
-  /** Badge text: "N issues found" / "No issues ✓". */
-  label: string
-  /** Rule ids that fired (most severe first), shown under the stage. */
-  match: string | null
-}
-
-/**
- * Badge for the accessibility card. Its expectation is not a perf insight but
- * the audit result of the card's own DOM: the broken version must report
- * issues (errors or warnings), the fixed one none. "Needs review" items are
- * possible issues a person must confirm; they are listed, not counted.
- */
-export function a11yOutcome(report: A11yReport, fixed: boolean, partial = false): A11yOutcome {
-  if (report.error) return { status: 'missed', label: 'Audit failed', match: report.error }
-  const issues = report.findings.filter((finding) => finding.kind !== 'review')
-  const reviews = report.findings.length - issues.length
-  const reviewNote = reviews ? `${reviews} ${reviews === 1 ? 'item' : 'items'} to review manually` : null
-  if (partial && issues.length === 0) return { status: 'waiting', label: 'Scanning…', match: null }
-  if (issues.length === 0) return { status: fixed ? 'clean' : 'missed', label: 'No issues ✓', match: reviewNote }
-  const rules = [...new Set(issues.map((finding) => finding.ruleId))]
-  const shown = rules.slice(0, 4).join(', ')
-  return {
-    status: 'detected',
-    label: `${issues.length} ${issues.length === 1 ? 'issue' : 'issues'} found${partial ? '…' : ''}`,
-    match: rules.length > 4 ? `${shown} +${rules.length - 4} more` : shown,
-  }
+/** Errors and warnings of an audit. "Needs review" items are possible issues a person must confirm. */
+export function auditIssues(report: A11yReport): A11yReport['findings'] {
+  return report.findings.filter((finding) => finding.kind !== 'review')
 }
