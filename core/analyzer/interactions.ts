@@ -2,7 +2,7 @@
  * Derived per-interaction measurements shared by rules, budgets and summaries.
  */
 
-import type { InteractionEvent, LongTaskEvent, RenderEvent } from "../types/events.js";
+import type { InteractionEvent, LongTaskEvent, NetworkEvent, RenderEvent } from "../types/events.js";
 import type { InteractionTrace, RenderCommit } from "./context.js";
 
 /**
@@ -92,6 +92,28 @@ export function firstCommitAfterInput(trace: InteractionTrace): RenderCommit | n
     if (c.timestamp >= start) return c;
   }
   return null;
+}
+
+/** Commits while the body was still downloading that make a response progressive. */
+const PROGRESSIVE_MIN_COMMITS = 2;
+
+/**
+ * How long the UI had to wait for `req`, and until when. Usually its whole
+ * duration. When the trace kept committing while the body was still arriving
+ * (a streamed answer), the UI only waited for the headers.
+ */
+export function requestWait(trace: InteractionTrace, req: NetworkEvent): { ms: number; end: number } {
+  const end = req.endTime ?? req.timestamp + req.duration;
+  const headers = req.responseStart;
+  if (headers !== undefined && headers < end) {
+    let commits = 0;
+    for (const c of trace.commits) {
+      if (c.timestamp < headers || c.commitTime >= end) continue;
+      commits += 1;
+      if (commits >= PROGRESSIVE_MIN_COMMITS) return { ms: Math.max(0, headers - req.timestamp), end: headers };
+    }
+  }
+  return { ms: req.duration, end };
 }
 
 /**

@@ -7,6 +7,8 @@ export { validateVitals };
 
 export const LIMITS = {
   str: 500,
+  id: 500,
+  extras: 20,
   events: 2000,
   insights: 500,
   traces: 200,
@@ -21,7 +23,8 @@ export const LIMITS = {
 
 const SEVERITIES = new Set(["low", "medium", "high", "critical"]);
 const CATEGORIES = new Set(["rendering", "network", "main-thread", "interaction", "budget"]);
-const EVIDENCE_KINDS = new Set(["measurement", "correlation", "budget", "heuristic"]);
+/** Known kinds plus any later one: a plain lower-case word is kept and the views label it as weak evidence. */
+const EVIDENCE_KIND = /^[a-z][a-z-]{0,31}$/;
 const UNITS = new Set(["ms", "count", "%"]);
 const SPAN_KINDS = new Set(["interaction", "longtask", "network", "render", "commit"]);
 const BUDGET_STATUS = new Set(["pass", "warn", "fail", "no-data"]);
@@ -48,17 +51,61 @@ export function str(v, max = LIMITS.str) {
   return v.length > max ? `${v.slice(0, max - 1)}…` : v;
 }
 
+/** Two independent 32-bit mixes over the whole string (cyrb53's rounds, both halves kept). */
+function digest(s, seed) {
+  let a = 0xdeadbeef ^ seed;
+  let b = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+}
+
+/**
+ * Insight ids, wherever they appear (an insight, a trace's `insightIds`). One function, so the two
+ * always match. An id ends in the anchor that makes it unique, so cutting the end would merge
+ * different insights: a longer id keeps its start and end around a digest of the full text.
+ */
+export function insightId(v) {
+  if (typeof v !== "string" || v === "") return undefined;
+  if (v.length <= LIMITS.id) return v;
+  const mark = `…${digest(v, 0)}${digest(v, 0x9e3779b9)}${v.length.toString(36)}…`;
+  const tail = 200;
+  return v.slice(0, LIMITS.id - tail - mark.length) + mark + v.slice(-tail);
+}
+
+/**
+ * Adds finite numbers and booleans a newer engine sent that this panel does not know yet, so they
+ * survive export and import. Names are plain identifiers and never shadow a known or inherited key.
+ */
+function withExtras(out, raw) {
+  let left = LIMITS.extras;
+  for (const key of Object.keys(raw).slice(0, 100)) {
+    if (left === 0) break;
+    if (key in out || !/^[a-zA-Z]\w{0,39}$/.test(key)) continue;
+    const v = num(raw[key]) ?? bool(raw[key]);
+    if (v === undefined) continue;
+    out[key] = v;
+    left--;
+  }
+  return out;
+}
+
 function strOr(v, fallback) {
   const s = str(v);
   return s === undefined || s === "" ? fallback : s;
 }
 
-function strArray(v, cap = LIMITS.ids) {
+function strArray(v, cap = LIMITS.ids, item = str) {
   if (!Array.isArray(v)) return [];
   const out = [];
-  for (const item of v) {
+  for (const entry of v) {
     if (out.length >= cap) break;
-    const s = str(item);
+    const s = item(entry);
     if (s !== undefined) out.push(s);
   }
   return out;
@@ -130,19 +177,20 @@ export function validateEvent(raw) {
       };
     case "network": {
       const duration = nonNeg(raw.duration) ?? 0;
-      return {
+      return withExtras({
         ...base,
         type: "network",
         url: strOr(raw.url, "(unknown)"),
         method: strOr(raw.method, "GET").toUpperCase().slice(0, 10),
         duration,
         endTime: num(raw.endTime) ?? timestamp + duration,
+        responseStart: num(raw.responseStart), // when the headers arrived (same clock as timestamp)
         status: num(raw.status) ?? 0,
         fromCache: raw.fromCache === true,
         responseSize: nonNeg(raw.responseSize),
         initiator: raw.initiator === "xhr" ? "xhr" : raw.initiator === "fetch" ? "fetch" : undefined,
         error: str(raw.error),
-      };
+      }, raw);
     }
     case "longtask": {
       const duration = nonNeg(raw.duration) ?? 0;
@@ -198,20 +246,20 @@ function validateEvidence(raw) {
   if (!label) return null;
   const value = typeof raw.value === "string" ? str(raw.value) : num(raw.value);
   if (value === undefined) return null;
-  return {
-    kind: EVIDENCE_KINDS.has(raw.kind) ? raw.kind : "heuristic",
+  return withExtras({
+    kind: typeof raw.kind === "string" && EVIDENCE_KIND.test(raw.kind) ? raw.kind : "heuristic",
     label,
     value,
     unit: UNITS.has(raw.unit) ? raw.unit : undefined,
     threshold: num(raw.threshold),
     eventIds: strArray(raw.eventIds),
     weight: Math.min(1, nonNeg(raw.weight) ?? 0),
-  };
+  }, raw);
 }
 
 function validateMetadata(raw) {
   if (!isObj(raw)) return {};
-  return {
+  return withExtras({
     renderCount: num(raw.renderCount),
     interactionType: str(raw.interactionType),
     rootComponent: str(raw.rootComponent),
@@ -220,7 +268,11 @@ function validateMetadata(raw) {
     timeWindowEnd: num(raw.timeWindowEnd),
     dedupeKey: str(raw.dedupeKey),
     traceId: str(raw.traceId, 120),
-  };
+    traceIds: strArray(raw.traceIds, LIMITS.traces, (v) => str(v, 120)), // an insight that groups several traces
+    keystrokeCount: nonNeg(raw.keystrokeCount),
+    impactEstimated: bool(raw.impactEstimated), // the delay is a guess from counts, not a measurement
+    renderCostUnknown: bool(raw.renderCostUnknown), // no render timings (a production React build)
+  }, raw);
 }
 
 export function validateInsight(raw) {
@@ -230,10 +282,10 @@ export function validateInsight(raw) {
   const metadata = validateMetadata(raw.metadata);
   // Legacy v1 insights have no id: synthesize a stable one from type/source/window.
   const id =
-    str(raw.id, 200) ||
-    `${issueType}|${str(raw.source, 200) || ""}|${metadata.dedupeKey || metadata.timeWindowStart || ""}`;
+    insightId(raw.id) ||
+    insightId(`${issueType}|${str(raw.source) || ""}|${metadata.dedupeKey || metadata.timeWindowStart || ""}`);
   const impact = isObj(raw.impact) ? raw.impact : {};
-  return {
+  return withExtras({
     id,
     issueType,
     category: CATEGORIES.has(raw.category) ? raw.category : inferCategory(issueType),
@@ -243,14 +295,14 @@ export function validateInsight(raw) {
     cause: strOr(raw.cause, ""),
     possibleFix: strOr(raw.possibleFix, ""),
     confidence: Math.min(1, nonNeg(raw.confidence) ?? 0),
-    impact: {
+    impact: withExtras({
       estimatedDelayMs: nonNeg(impact.estimatedDelayMs) ?? 0,
       renderCostMs: nonNeg(impact.renderCostMs),
-    },
+    }, impact),
     evidence: list(raw.evidence, validateEvidence, LIMITS.evidence).items,
     traceId: str(raw.traceId, 120) || metadata.traceId,
     metadata,
-  };
+  }, raw);
 }
 
 function inferCategory(issueType) {
@@ -313,7 +365,7 @@ export function validateTrace(raw) {
     longTaskMs: nonNeg(raw.longTaskMs) ?? 0,
     components: strArray(raw.components, 100),
     eventIds: strArray(raw.eventIds, LIMITS.events),
-    insightIds: strArray(raw.insightIds, LIMITS.insights),
+    insightIds: strArray(raw.insightIds, LIMITS.insights, insightId),
     spans: list(raw.spans, validateSpan, LIMITS.spans, "head").items,
   };
 }

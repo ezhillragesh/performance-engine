@@ -283,6 +283,29 @@ interface TraceBucket {
   events: TrackedEvent[];
 }
 
+const PRESS_COMMITS: ReadonlySet<UIEventType> = new Set<UIEventType>(["click", "dblclick", "submit"]);
+
+/**
+ * The event that committed the gesture: the first trigger after the
+ * pointerdown. One exception: pressing a button while a text field has focus
+ * fires `pointerdown, change, click`, where the `change` belongs to the field
+ * that lost focus and the click is what the user did. (A checkbox or a select
+ * fires its `click` before the `change`, a slider fires `input` first.)
+ */
+function commitOf(trigger: UIEvent, uiEvents: readonly UIEvent[]): UIEvent {
+  let blurChange: UIEvent | undefined;
+  for (const u of uiEvents) {
+    if (u.timestamp < trigger.timestamp || u.eventType === "pointerdown" || !LEGACY_TRIGGERS.has(u.eventType)) continue;
+    if (blurChange) {
+      if (PRESS_COMMITS.has(u.eventType)) return u;
+      continue;
+    }
+    if (u.eventType !== "change" || trigger.eventType !== "pointerdown") return u;
+    blurChange = u;
+  }
+  return blurChange ?? trigger;
+}
+
 function finaliseTrace(bucket: TraceBucket): InteractionTrace | null {
   const uiEvents: UIEvent[] = [];
   const renders: RenderEvent[] = [];
@@ -313,13 +336,7 @@ function finaliseTrace(bucket: TraceBucket): InteractionTrace | null {
   }
   if (uiEvents.length === 0) return null; // trigger trimmed from the store
   const trigger = uiEvents.find((u) => u.startsTrace) ?? uiEvents[0]!;
-  let committedTrigger = trigger;
-  for (const u of uiEvents) {
-    if (u.timestamp >= trigger.timestamp && u.eventType !== "pointerdown" && LEGACY_TRIGGERS.has(u.eventType)) {
-      committedTrigger = u;
-      break;
-    }
-  }
+  const committedTrigger = commitOf(trigger, uiEvents);
   const commits = buildCommits(renders);
   const startTime = Math.min(trigger.timestamp, bucket.events[0]!.timestamp);
   return {

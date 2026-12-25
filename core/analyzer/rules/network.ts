@@ -4,8 +4,9 @@
 
 import type { RenderEvent } from "../../types/events.js";
 import type { Evidence, Insight, Severity } from "../../types/insights.js";
-import type { AnalysisContext } from "../context.js";
-import { collapseRendersPerCommit, eventEnd } from "../context.js";
+import type { AnalysisContext, InteractionTrace, RenderCommit } from "../context.js";
+import { collapseRendersPerCommit } from "../context.js";
+import { requestWait } from "../interactions.js";
 import {
   cascadeRoot,
   createInsight,
@@ -19,9 +20,22 @@ import {
 } from "./shared.js";
 
 export const SLOW_REQUEST_MS = 500;
-/** Renders committed within this window after responseEnd are response-driven. */
+/** Commits that started rendering within this window after responseEnd are response-driven. */
 export const RESPONSE_RENDER_WINDOW_MS = 200;
 const MIN_RESPONSE_RENDERS = 2;
+
+/**
+ * When the commit's rendering began. Production builds report no render
+ * timings, so a commit is known only by its end; if it ended inside a long
+ * task of the trace, the work began no later than that task did.
+ */
+function commitStart(trace: InteractionTrace, commit: RenderCommit): number {
+  if (commit.maxDurationMs > 0) return commit.timestamp;
+  for (const t of trace.longTasks) {
+    if (commit.timestamp >= t.timestamp && commit.timestamp <= t.timestamp + t.duration) return t.timestamp;
+  }
+  return commit.timestamp;
+}
 
 export const networkBlockingRenderRule: AnalysisRule = {
   name: "network-blocking-render",
@@ -30,16 +44,15 @@ export const networkBlockingRenderRule: AnalysisRule = {
     const out: Insight[] = [];
     for (const trace of context.traces) {
       if (trace.networkRequests.length === 0 || trace.renders.length < MIN_RESPONSE_RENDERS) continue;
-      const renders = collapseRendersPerCommit(trace.commits);
       for (const req of trace.networkRequests) {
-        if (req.duration < SLOW_REQUEST_MS) continue;
-        const responseEnd = eventEnd(req);
-        const after: RenderEvent[] = [];
-        for (const r of renders) {
-          if (r.timestamp < responseEnd) continue;
-          if (r.timestamp > responseEnd + RESPONSE_RENDER_WINDOW_MS) break;
-          after.push(r);
-        }
+        const { ms: waitMs, end: responseEnd } = requestWait(trace, req);
+        if (waitMs < SLOW_REQUEST_MS) continue;
+        // Whole commits: one that started in time is response-driven however long it rendered.
+        const after: RenderEvent[] = collapseRendersPerCommit(
+          trace.commits.filter(
+            (c) => c.timestamp >= responseEnd && commitStart(trace, c) <= responseEnd + RESPONSE_RENDER_WINDOW_MS,
+          ),
+        );
         if (after.length < MIN_RESPONSE_RENDERS) continue;
         const root = cascadeRoot(after);
         const { totalMs, known } = renderTime(after);
@@ -48,11 +61,11 @@ export const networkBlockingRenderRule: AnalysisRule = {
           {
             kind: "measurement",
             label: "Request duration",
-            value: roundMs(req.duration),
+            value: roundMs(waitMs),
             unit: "ms",
             threshold: SLOW_REQUEST_MS,
             eventIds: [req.eventId],
-            weight: scaledWeight(req.duration, SLOW_REQUEST_MS, 0.3, 0.5, 4),
+            weight: scaledWeight(waitMs, SLOW_REQUEST_MS, 0.3, 0.5, 4),
           },
           {
             kind: "measurement",
@@ -74,7 +87,7 @@ export const networkBlockingRenderRule: AnalysisRule = {
             : traceEvidence(trace, [req.eventId]),
         ];
         const severity: Severity =
-          req.duration >= requestBudget * 2 ? "critical" : req.duration >= requestBudget ? "high" : "medium";
+          waitMs >= requestBudget * 2 ? "critical" : waitMs >= requestBudget ? "high" : "medium";
         out.push(
           createInsight({
             issueType: "network-blocking-render",
@@ -82,11 +95,11 @@ export const networkBlockingRenderRule: AnalysisRule = {
             severity,
             source: req.url,
             anchor: req.eventId,
-            message: `${req.method} ${req.url} took ${Math.round(req.duration)}ms; ${after.length} render(s) waited for its response.`,
+            message: `${req.method} ${req.url} took ${Math.round(waitMs)}ms; ${after.length} render(s) waited for its response.`,
             cause: `Rendering of ${root} depends on the response of ${req.url}, so the UI update is delayed by the full request time.`,
             possibleFix: `Show pending/optimistic UI, cache or prefetch ${req.url} (stale-while-revalidate), or split the response so ${root} can render earlier.`,
             evidence,
-            delayMs: req.duration,
+            delayMs: waitMs,
             renderCostMs: known ? totalMs : undefined,
             traceId: trace.traceId,
             metadata: {
@@ -97,7 +110,7 @@ export const networkBlockingRenderRule: AnalysisRule = {
               timeWindowStart: req.timestamp,
               timeWindowEnd: responseEnd + RESPONSE_RENDER_WINDOW_MS,
               requestUrl: req.url,
-              requestDurationMs: roundMs(req.duration),
+              requestDurationMs: roundMs(waitMs),
             },
           }),
         );

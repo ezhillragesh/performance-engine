@@ -18,6 +18,11 @@ export function now(): number {
   return source();
 }
 
+/** The real clock, unaffected by `setTimeSource` (to compare against real timers). */
+export function realNow(): number {
+  return defaultNow();
+}
+
 /** Replace the clock (tests). Pass `undefined` to restore the default. */
 export function setTimeSource(fn: TimeSource | undefined): void {
   source = fn ?? defaultNow;

@@ -122,6 +122,8 @@ export interface NetworkEvent extends BaseEvent {
   duration: number;
   /** Monotonic end time (timestamp + duration). */
   endTime?: number;
+  /** Monotonic time the response headers arrived (fetch only); the body may have streamed until `endTime`. */
+  responseStart?: number;
   /** HTTP status code (0 if the request failed before receiving a response). */
   status: number;
   /** True when the request was served from browser cache. */

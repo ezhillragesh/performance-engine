@@ -137,7 +137,7 @@ describe("fetch tracking", () => {
     const request = g.fetch!("/api/fail");
     pending[0]!.reject(new TypeError("Failed to fetch"));
     await expect(request).rejects.toThrow("Failed to fetch");
-    expect(networkEvents()[0]).toMatchObject({ status: 0, error: "Failed to fetch" });
+    expect(networkEvents()[0]).toMatchObject({ status: 0, error: "network error" });
     stop();
   });
 

@@ -7,13 +7,13 @@ import type { LongTaskEvent } from "../../types/events.js";
 import type { Evidence, Insight } from "../../types/insights.js";
 import type { AnalysisContext, InteractionTrace } from "../context.js";
 import { taskLengthMs } from "../interactions.js";
+import { describeScript, rawScriptName } from "../scripts.js";
 import {
   createInsight,
   ids,
   roundMs,
   scaledWeight,
   severityFromLatency,
-  traceEvidence,
   traceTriggerText,
   type AnalysisRule,
   type RuleOptions,
@@ -28,25 +28,38 @@ interface TaskGroup {
 }
 
 interface ScriptTotal {
+  /** What the script was doing (see `describeScript`). */
   name: string;
+  /** As the browser reported it. */
+  raw: string;
   duration: number;
   eventId: string;
 }
 
-function topScripts(tasks: readonly LongTaskEvent[], limit = 3): ScriptTotal[] {
+function topScripts(tasks: readonly LongTaskEvent[], trace: InteractionTrace | undefined, limit = 3): ScriptTotal[] {
   const byName = new Map<string, ScriptTotal>();
   for (const t of tasks) {
     for (const s of t.scripts ?? []) {
-      const base = [s.sourceFunctionName, s.invoker].filter(Boolean).join(" · ");
-      const name = s.sourceURL ? `${base} @ ${s.sourceURL}` : base;
+      const name = describeScript(s, t, trace);
       const entry = byName.get(name);
       if (entry) entry.duration += s.duration;
-      else byName.set(name, { name, duration: s.duration, eventId: t.eventId });
+      else byName.set(name, { name, raw: rawScriptName(s), duration: s.duration, eventId: t.eventId });
     }
   }
   return Array.from(byName.values())
     .sort((a, b) => b.duration - a.duration)
     .slice(0, limit);
+}
+
+/** The browser reports no trace for a task: it is matched to one by its start time. */
+function taskEvidence(trace: InteractionTrace): Evidence {
+  return {
+    kind: "heuristic",
+    label: `Started while ${trace.committedTrigger.eventType} on ${trace.committedTrigger.target} was being handled (matched by time)`,
+    value: "time",
+    eventIds: [trace.trigger.eventId],
+    weight: 0.3,
+  };
 }
 
 export const longTaskRule: AnalysisRule = {
@@ -82,7 +95,7 @@ export const longTaskRule: AnalysisRule = {
         blocking += t.blockingDuration;
         total += length;
       }
-      const scripts = topScripts(group.tasks);
+      const scripts = topScripts(group.tasks, group.trace);
       const evidence: Evidence[] = [
         {
           kind: "measurement",
@@ -104,14 +117,14 @@ export const longTaskRule: AnalysisRule = {
       for (const s of scripts) {
         evidence.push({
           kind: "measurement",
-          label: `Script: ${s.name}`,
+          label: `Script: ${s.raw}`,
           value: roundMs(s.duration),
           unit: "ms",
           eventIds: [s.eventId],
           weight: 0.1,
         });
       }
-      if (group.trace) evidence.push(traceEvidence(group.trace, []));
+      if (group.trace) evidence.push(taskEvidence(group.trace));
       const first = group.tasks[0]!;
       const last = group.tasks[group.tasks.length - 1]!;
       const top = scripts[0];
@@ -122,10 +135,12 @@ export const longTaskRule: AnalysisRule = {
           category: "main-thread",
           severity: severityFromLatency(longest),
           source: top?.name ?? "main thread",
+          // The top script can change when another task joins the group: keep it out of the id.
+          idSource: "main thread",
           anchor: group.anchor,
           message: `${group.tasks.length} long task(s)${where} blocked the main thread (longest ${Math.round(longest)}ms, ${Math.round(blocking)}ms blocking).`,
           cause: top
-            ? `Most time was spent in ${top.name} (${Math.round(top.duration)}ms).`
+            ? `Most time went to: ${top.name} (${Math.round(top.duration)}ms).`
             : "JavaScript, style or layout work ran for longer than 50ms without yielding.",
           possibleFix:
             "Break the work into smaller chunks (scheduler.yield()/setTimeout), defer non-critical work, or move it to a Web Worker.",

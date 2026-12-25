@@ -12,6 +12,12 @@
  * task, so a slow synchronous handler (e.g. 300ms of work before setState)
  * does not expire the trace before the render it causes.
  *
+ * It is also held while the main thread is blocked: work that *started* inside
+ * the idle period belongs to the trace however long it runs (a 200ms React
+ * render after a response commits long after 120ms). A probe timer marks the
+ * end of the idle period; while it is overdue but has not fired, the thread
+ * has been busy since before the deadline (see `threadBlocked`).
+ *
  * Events read `getActiveTraceId()` when they are *created* and never get
  * re-tagged later. Async work (fetch/XHR) captures the id at request start and
  * re-activates it via `activateTrace` when the response arrives. If another
@@ -22,7 +28,7 @@
 
 import type { UIEventType } from "../types/events.js";
 import { generateTraceId } from "../tracker/id.js";
-import { now } from "../tracker/time.js";
+import { now, realNow } from "../tracker/time.js";
 
 export const TRACE_IDLE_MS = 120;
 export const TRACE_MAX_SEGMENT_MS = 2000;
@@ -77,6 +83,8 @@ let active: ActiveTrace | null = null;
 /** Trace whose idle clock is held until the current task ends (see header). */
 let pinned: { id: string; token: number } | null = null;
 let pinCounter = 0;
+/** Pending idle probe of the active trace; `due` is on the real clock, like the timer. */
+let probe: { due: number } | null = null;
 /**
  * Trace hidden by `runDetached`: while set (and still the active trace),
  * `getActiveTraceId()` reports no trace. Cleared as soon as any other trace
@@ -87,9 +95,22 @@ let pendingPointer: { traceId: string; at: number } | null = null;
 const ring: TraceRecord[] = [];
 const ringById = new Map<string, TraceRecord>();
 
+/** Time left until `trace` expires by the clock alone (negative when past it). */
+function remainingMs(trace: ActiveTrace, t: number): number {
+  return Math.min(trace.lastActivity + TRACE_IDLE_MS, trace.segmentStart + TRACE_MAX_SEGMENT_MS) - t;
+}
+
+/**
+ * True while the idle probe is overdue: its timer could not run, so the
+ * current task began before the idle period ended.
+ */
+function threadBlocked(): boolean {
+  return probe !== null && realNow() > probe.due;
+}
+
 function isExpired(trace: ActiveTrace, t: number): boolean {
   if (pinned !== null && pinned.id === trace.id) return false;
-  return t - trace.lastActivity > TRACE_IDLE_MS || t - trace.segmentStart > TRACE_MAX_SEGMENT_MS;
+  return remainingMs(trace, t) < 0 && !threadBlocked();
 }
 
 const scheduleMicrotask: (cb: () => void) => void =
@@ -103,6 +124,22 @@ function scheduleAfterTask(cb: () => void): void {
   } else {
     scheduleMicrotask(cb);
   }
+}
+
+/** Keeps one timer due at the end of the active trace's idle period (at most one per 120ms). */
+function armProbe(delayMs: number): void {
+  if (typeof setTimeout !== "function") return;
+  const mine = { due: realNow() + delayMs };
+  probe = mine;
+  const handle = setTimeout(() => {
+    if (probe !== mine) return;
+    probe = null;
+    if (!active) return;
+    const held = pinned !== null && pinned.id === active.id;
+    const left = held ? TRACE_IDLE_MS : remainingMs(active, now());
+    if (left >= 0) armProbe(left + 1);
+  }, delayMs) as unknown as { unref?: () => void };
+  handle.unref?.();
 }
 
 /**
@@ -157,6 +194,7 @@ function setActive(id: string, t: number, triggerType: UIEventType | null): Acti
   active = next;
   markActivity(id, t);
   pinUntilTaskEnd(id);
+  if (probe === null) armProbe(TRACE_IDLE_MS + 1);
   return next;
 }
 
@@ -411,6 +449,7 @@ export function resetTraceContext(): void {
   active = null;
   detachedId = null;
   pinned = null;
+  probe = null;
   pendingPointer = null;
   ring.length = 0;
   ringById.clear();

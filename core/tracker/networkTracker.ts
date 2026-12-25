@@ -38,6 +38,13 @@ export function normaliseMethod(method: string | undefined | null): NetworkEvent
   return KNOWN_METHODS.has(upper) ? (upper as HttpMethod) : upper;
 }
 
+const MAX_PARAM_NAME = 32;
+
+/** `?<token>` without `=` parses as a parameter *name*: never keep one that long. */
+function safeParamName(name: string): string {
+  return name.length > MAX_PARAM_NAME ? "…" : name;
+}
+
 function currentHref(): string | undefined {
   try {
     return typeof location !== "undefined" && typeof location.href === "string" ? location.href : undefined;
@@ -61,13 +68,13 @@ export function sanitizeUrl(rawUrl: string, baseHref: string | undefined = curre
     const prefix = parsed.origin === baseOrigin ? "" : parsed.host;
     let query = "";
     if (parsed.search.length > 1) {
-      const names = Array.from(new Set(Array.from(parsed.searchParams.keys())));
+      const names = Array.from(new Set(Array.from(parsed.searchParams.keys(), safeParamName)));
       query = `?${names.join("&")}`;
     }
     return `${prefix}${parsed.pathname}${query}`;
   } catch {
-    // Unparseable: strip anything after ? or # to be safe.
-    return rawUrl.split(/[?#]/)[0] ?? "";
+    // Unparseable: it may hold credentials or tokens anywhere, so keep none of it.
+    return "(invalid URL)";
   }
 }
 
@@ -138,6 +145,8 @@ interface Outcome {
   status: number;
   error?: string;
   responseSize?: number;
+  /** When the response headers arrived (fetch only). */
+  headersAt?: number;
 }
 
 function record(meta: RequestMeta, outcome: Outcome, known?: ResourceMatch, observedEnd?: number): void {
@@ -162,6 +171,7 @@ function record(meta: RequestMeta, outcome: Outcome, known?: ResourceMatch, obse
     };
     const size = timing?.responseSize ?? outcome.responseSize;
     if (size !== undefined) event.responseSize = size;
+    if (outcome.headersAt !== undefined) event.responseStart = Math.min(Math.max(outcome.headersAt, meta.start), meta.start + duration);
     if (outcome.error !== undefined) event.error = outcome.error;
     if (meta.traceId !== undefined) event.traceId = meta.traceId;
     pushEvent(event);
@@ -170,12 +180,21 @@ function record(meta: RequestMeta, outcome: Outcome, known?: ResourceMatch, obse
   }
 }
 
-function errorMessage(err: unknown): string {
-  if (err && typeof err === "object" && "name" in err && (err as { name: unknown }).name === "AbortError") {
-    return "aborted";
-  }
-  if (err instanceof Error) return err.message || err.name;
-  return String(err);
+/**
+ * Closed set of failure labels. The error's own text is never stored: it can
+ * contain the full URL (with credentials or query values) or an abort reason
+ * written by the app.
+ */
+function failureKind(err: unknown, signal: AbortSignal | null | undefined): "aborted" | "timeout" | "network error" {
+  const nameOf = (value: unknown): unknown => (value && typeof value === "object" ? (value as { name?: unknown }).name : undefined);
+  if (nameOf(err) === "TimeoutError") return "timeout";
+  if (signal?.aborted) return nameOf(signal.reason) === "TimeoutError" ? "timeout" : "aborted";
+  return nameOf(err) === "AbortError" ? "aborted" : "network error";
+}
+
+function signalOf(input: unknown, init: RequestInit | undefined): AbortSignal | null | undefined {
+  if (init?.signal) return init.signal;
+  return hasRequestCtor() && input instanceof Request ? input.signal : undefined;
 }
 
 function hasRequestCtor(): boolean {
@@ -277,6 +296,7 @@ function ensureResourceObserver(): boolean {
  */
 function recordFetch(meta: RequestMeta, outcome: Outcome): void {
   const headersAt = now();
+  outcome.headersAt = headersAt;
   const href = absoluteUrl(meta.rawUrl);
   if (!href || !resourceTimingObservable() || !ensureResourceObserver()) {
     record(meta, outcome, undefined, headersAt);
@@ -303,6 +323,55 @@ function stopResourceObserver(): void {
 
 let refCount = 0;
 let restoreFns: Array<() => void> = [];
+
+const BODY_READERS = ["json", "text", "blob", "arrayBuffer", "formData"] as const;
+
+/**
+ * `fetch` resolves at the headers; `await response.json()` resolves when the
+ * body is complete, possibly long after the response window closed. The body
+ * readers of a traced response therefore open the window again when they
+ * settle, so the state update that follows keeps its cause.
+ */
+function reenterOnBody(response: Response, traceId: string | undefined): void {
+  if (traceId === undefined) return;
+  const enter = (): void => {
+    try {
+      enterResponseContext(traceId);
+    } catch {
+      // ignore
+    }
+  };
+  for (const name of BODY_READERS) {
+    try {
+      const original = response[name] as unknown;
+      if (typeof original !== "function") continue;
+      Object.defineProperty(response, name, {
+        configurable: true,
+        writable: true,
+        value: function (this: unknown, ...args: unknown[]): Promise<unknown> {
+          const body = (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+          if (!live(body)) return body;
+          return body.then(
+            (value) => {
+              enter();
+              return value;
+            },
+            (error: unknown) => {
+              enter();
+              throw error;
+            },
+          );
+        },
+      });
+    } catch {
+      // frozen or exotic response: leave it alone
+    }
+  }
+}
+
+function live(value: unknown): value is Promise<unknown> {
+  return refCount > 0 && value !== null && typeof value === "object" && typeof (value as { then?: unknown }).then === "function";
+}
 
 function installFetch(): void {
   const target = globalThis as { fetch?: typeof fetch };
@@ -340,6 +409,7 @@ function installFetch(): void {
           // Response window: the caller's continuation runs next and inherits the request's
           // trace, or no trace at all when the request had none (never the live interaction).
           enterResponseContext(m.traceId);
+          reenterOnBody(response, m.traceId);
         } catch {
           // ignore
         }
@@ -347,7 +417,7 @@ function installFetch(): void {
       },
       (err: unknown) => {
         try {
-          record(m, { status: 0, error: errorMessage(err) });
+          record(m, { status: 0, error: failureKind(err, signalOf(input, init)) });
           enterResponseContext(m.traceId);
         } catch {
           // ignore: the app sees its own error, not ours

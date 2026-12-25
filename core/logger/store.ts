@@ -58,8 +58,19 @@ export function getMaxStoreSize(): number {
 function trimIfFull(): void {
   if (events.length < maxSize) return;
   const drop = Math.max(1, Math.floor(maxSize * 0.25));
-  events = events.slice(drop);
-  trimmedCount += drop;
+  const kept = events.slice(drop);
+  // A trace cannot be analysed without the event that opened it: one large
+  // commit must not push out the click that caused it.
+  const alive = new Set<string>();
+  for (const e of kept) if (e.traceId !== undefined) alive.add(e.traceId);
+  const triggers: TrackedEvent[] = [];
+  const limit = Math.floor(drop / 2);
+  for (let i = drop - 1; i >= 0 && triggers.length < limit; i -= 1) {
+    const e = events[i]!;
+    if (e.type === "ui" && e.traceId !== undefined && alive.has(e.traceId)) triggers.push(e);
+  }
+  events = triggers.length > 0 ? triggers.reverse().concat(kept) : kept;
+  trimmedCount += drop - triggers.length;
 }
 
 /** Binary search: first index whose timestamp is > `ts`. */

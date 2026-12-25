@@ -110,7 +110,8 @@ export const interactionRenderBurstRule: AnalysisRule = {
     // diagnosis of the same renders) are not reported twice.
     const explained = new Set<string>();
     for (const prior of options?.priorInsights ?? []) {
-      if (prior.issueType === "keystroke-render-loop" && prior.traceId) explained.add(prior.traceId);
+      if (prior.issueType !== "keystroke-render-loop") continue;
+      for (const id of prior.metadata?.traceIds ?? (prior.traceId ? [prior.traceId] : [])) explained.add(id);
     }
     for (const trace of context.traces) {
       if (trace.renders.length < BURST_MIN_RENDERS) continue;
@@ -173,7 +174,7 @@ export const interactionRenderBurstRule: AnalysisRule = {
           severity,
           source: root,
           anchor: trace.trigger.eventId,
-          message: `${traceTriggerText(trace)} triggered ${burst.count} renders within ${spanMs}ms.`,
+          message: `${traceTriggerText(trace)} triggered ${burst.count} renders${spanMs >= 1 ? ` within ${Math.round(spanMs)}ms` : " at once"}.`,
           cause,
           possibleFix: `Move state closer to where it is used, memoize children of ${root} (React.memo/useMemo), or batch the updates.`,
           evidence,
@@ -220,22 +221,72 @@ export function isTextEntryTrace(trace: InteractionTrace): boolean {
   return trace.uiEvents.some((u) => INPUT_TRIGGERS.has(u.eventType) && /^(input|textarea)(?![\w-])/.test(u.target));
 }
 
+/** Keystrokes in one field further apart than this belong to separate typing runs. */
+const TYPING_RUN_GAP_MS = 2000;
+/** Trigger ids kept as evidence for one typing run. */
+const MAX_LINKED_KEYSTROKES = 200;
+
+interface Keystroke {
+  trace: InteractionTrace;
+  renders: RenderEvent[];
+  root: string;
+  totalMs: number;
+  known: boolean;
+}
+
+function keystrokeOf(trace: InteractionTrace): Keystroke | null {
+  const trigger = trace.committedTrigger;
+  if (!INPUT_TRIGGERS.has(trigger.eventType)) return null;
+  if (trace.renders.length < KEYSTROKE_MIN_RENDERS) return null;
+  if (!isTextEntryTrace(trace)) return null;
+  const renders = collapseRendersPerCommit(trace.commits).filter(
+    (r) => isRerender(r) && r.timestamp >= trigger.timestamp && r.timestamp - trigger.timestamp <= KEYSTROKE_WINDOW_MS,
+  );
+  if (renders.length < KEYSTROKE_MIN_RENDERS) return null;
+  return { trace, renders, root: cascadeRoot(renders), ...renderTime(renders) };
+}
+
+/** Consecutive keystrokes in one field that re-render from the same component. */
+function typingRuns(context: AnalysisContext): Keystroke[][] {
+  const runs: Keystroke[][] = [];
+  const open = new Map<string, Keystroke[]>();
+  for (const trace of context.traces) {
+    const key = keystrokeOf(trace);
+    if (!key) continue;
+    const field = `${trace.committedTrigger.target}\u0000${key.root}`;
+    const run = open.get(field);
+    const last = run?.[run.length - 1];
+    if (run && last && trace.startTime - last.trace.startTime <= TYPING_RUN_GAP_MS) {
+      run.push(key);
+      continue;
+    }
+    const started = [key];
+    open.set(field, started);
+    runs.push(started);
+  }
+  return runs;
+}
+
+/** One insight per typing run; it describes the worst keystroke and counts the rest. */
 export const keystrokeRenderLoopRule: AnalysisRule = {
   name: "keystroke-render-loop",
   run(context: AnalysisContext): Insight[] {
-    const out: Insight[] = [];
-    for (const trace of context.traces) {
+    return typingRuns(context).map((run) => {
+      const first = run[0]!;
+      let worst = first;
+      let totalMs = 0;
+      let known = true;
+      let windowEnd = 0;
+      for (const k of run) {
+        totalMs += k.totalMs;
+        known = known && k.known;
+        windowEnd = Math.max(windowEnd, k.trace.endTime);
+        if (k.totalMs > worst.totalMs || (k.totalMs === worst.totalMs && k.renders.length > worst.renders.length)) worst = k;
+      }
+      const { root, renders, trace } = worst;
       const trigger = trace.committedTrigger;
-      if (!INPUT_TRIGGERS.has(trigger.eventType)) continue;
-      if (trace.renders.length < KEYSTROKE_MIN_RENDERS) continue;
-      if (!isTextEntryTrace(trace)) continue;
-      const renders = collapseRendersPerCommit(trace.commits).filter(
-        (r) => isRerender(r) && r.timestamp >= trigger.timestamp && r.timestamp - trigger.timestamp <= KEYSTROKE_WINDOW_MS,
-      );
-      if (renders.length < KEYSTROKE_MIN_RENDERS) continue;
-      const { totalMs, known } = renderTime(renders);
-      const root = cascadeRoot(renders);
       const affected = affectedComponents(renders, root);
+      const field = trigger.label ? `"${trigger.label}" (${trigger.target})` : trigger.target;
       const evidence: Evidence[] = [
         {
           kind: "measurement",
@@ -248,29 +299,44 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
         },
         traceEvidence(trace, []),
       ];
+      if (run.length > 1) {
+        evidence.push({
+          kind: "measurement",
+          label: "Keystrokes with the same cascade",
+          value: run.length,
+          unit: "count",
+          // One id per keystroke links the insight to every trace it covers.
+          eventIds: run.slice(-MAX_LINKED_KEYSTROKES).map((k) => k.trace.trigger.eventId),
+          weight: 0.1,
+        });
+      }
       if (known) {
         evidence.push({
           kind: "measurement",
-          label: "Measured render time per keystroke",
-          value: roundMs(totalMs),
+          label: run.length > 1 ? "Measured render time of the slowest keystroke" : "Measured render time per keystroke",
+          value: roundMs(worst.totalMs),
           unit: "ms",
           threshold: 16,
-          weight: totalMs > 16 ? 0.25 : 0.1,
+          weight: worst.totalMs > 16 ? 0.25 : 0.1,
         });
       }
       const countSeverity: Severity = renders.length >= KEYSTROKE_MIN_RENDERS * 3 ? "high" : "medium";
-      out.push(withRenderCost(
+      return withRenderCost(
         createInsight({
           issueType: "keystroke-render-loop",
           category: "rendering",
-          severity: renderCountSeverity(countSeverity, totalMs, known, 2),
+          severity: renderCountSeverity(countSeverity, worst.totalMs, known, 2),
           source: root,
-          anchor: trace.trigger.eventId,
-          message: `Input on ${trigger.target} triggered ${renders.length} renders within ${KEYSTROKE_WINDOW_MS}ms.`,
+          anchor: first.trace.trigger.eventId,
+          message:
+            run.length > 1
+              ? `Typing in ${field}: ${run.length} keystrokes re-rendered from ${root}, up to ${renders.length} renders each.`
+              : `One keystroke in ${field} triggered ${renders.length} renders.`,
           cause: `Each keystroke updates state in ${root}, re-rendering ${Math.max(1, affected.length)} other component(s).`,
           possibleFix: `Keep the input state local to the field, debounce derived work (useDeferredValue/useTransition), and memoize expensive children of ${root}.`,
           evidence,
-          delayMs: known ? totalMs : renders.length * ESTIMATED_RENDER_MS,
+          // What the user feels is one keystroke; the run's total is the render cost.
+          delayMs: known ? worst.totalMs : renders.length * ESTIMATED_RENDER_MS,
           renderCostMs: known ? totalMs : undefined,
           impactEstimated: !known,
           traceId: trace.traceId,
@@ -279,14 +345,15 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
             interactionType: trigger.eventType,
             rootComponent: root,
             affectedComponents: affected,
-            timeWindowStart: trace.startTime,
-            timeWindowEnd: trace.endTime,
+            timeWindowStart: first.trace.startTime,
+            timeWindowEnd: windowEnd,
+            keystrokeCount: run.length,
+            traceIds: run.map((k) => k.trace.traceId),
           },
         }),
         known,
-      ));
-    }
-    return out;
+      );
+    });
   },
 };
 
@@ -294,6 +361,8 @@ export const keystrokeRenderLoopRule: AnalysisRule = {
 
 const THRASH_MIN_COMMITS = 4;
 const THRASH_MAX_GAP_MS = 80;
+/** Renders at least this far apart are paced by frames (60-75Hz) or a timer, not by a feedback loop. */
+const PACED_GAP_MS = 12;
 
 export const stateThrashingRule: AnalysisRule = {
   name: "state-thrashing",
@@ -351,6 +420,7 @@ function thrashInsight(context: AnalysisContext, cluster: RenderEvent[]): Insigh
   const last = cluster[cluster.length - 1]!;
   const spanMs = last.timestamp - first.timestamp;
   const avgGap = spanMs / (cluster.length - 1);
+  const paced = avgGap >= PACED_GAP_MS;
   const name = first.componentName;
   const { totalMs, known } = renderTime(cluster);
   let stateChanges = 0;
@@ -372,7 +442,7 @@ function thrashInsight(context: AnalysisContext, cluster: RenderEvent[]): Insigh
       value: roundMs(avgGap),
       unit: "ms",
       threshold: THRASH_MAX_GAP_MS,
-      weight: avgGap < THRASH_MAX_GAP_MS / 4 ? 0.3 : 0.15,
+      weight: paced ? 0.05 : 0.3,
     },
   ];
   if (stateChanges > 0) {
@@ -391,12 +461,18 @@ function thrashInsight(context: AnalysisContext, cluster: RenderEvent[]): Insigh
   return withRenderCost(createInsight({
     issueType: "state-thrashing",
     category: "rendering",
-    severity: severityFromRatio(cluster.length, THRASH_MIN_COMMITS),
+    severity: paced
+      ? minSeverity(severityFromRatio(cluster.length, THRASH_MIN_COMMITS), "medium")
+      : severityFromRatio(cluster.length, THRASH_MIN_COMMITS),
     source: name,
     anchor: first.eventId,
     message: `${name} rendered ${cluster.length} times in ${Math.round(spanMs)}ms (~${Math.round(avgGap)}ms apart).`,
-    cause: `State in ${name} is set repeatedly in quick succession — typically effects that update state they depend on, or competing setState calls.`,
-    possibleFix: `Consolidate updates in ${name} (useReducer or a single setState), guard effects against redundant updates, and derive values instead of syncing them via state.`,
+    cause: paced
+      ? `State in ${name} is set again about every ${Math.round(avgGap)}ms. Either effects keep changing each other's state through a timer, or this is an intended animation or progress update; the timing alone cannot tell which.`
+      : `State in ${name} is set repeatedly in quick succession — typically effects that update state they depend on, or competing setState calls.`,
+    possibleFix: paced
+      ? `If effects in ${name} write state they depend on, derive the value instead. If it is an animation, use CSS or a ref, or update less often.`
+      : `Consolidate updates in ${name} (useReducer or a single setState), guard effects against redundant updates, and derive values instead of syncing them via state.`,
     evidence,
     delayMs: known ? totalMs : cluster.length * ESTIMATED_RENDER_MS,
     renderCostMs: known ? totalMs : undefined,

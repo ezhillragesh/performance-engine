@@ -52,6 +52,8 @@ export interface InsightMetadata {
   timeWindowEnd?: number;
   dedupeKey?: string;
   traceId?: string;
+  /** Every trace the insight covers, when it groups several (a typing run). */
+  traceIds?: string[];
   /** Arbitrary extra data a rule may attach. */
   [key: string]: unknown;
 }

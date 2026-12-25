@@ -3,11 +3,11 @@
  * browser-measured slow interactions (Event Timing).
  */
 
-import type { InteractionEvent, LongTaskEvent, NetworkEvent } from "../../types/events.js";
+import type { InteractionEvent, LongTaskEvent, LongTaskScript, NetworkEvent } from "../../types/events.js";
 import type { Evidence, Insight } from "../../types/insights.js";
-import type { AnalysisContext } from "../context.js";
-import { eventEnd } from "../context.js";
-import { firstCommitAfterInput, groupInteractionTimings, inputStart, isBlockingTask, taskLengthMs } from "../interactions.js";
+import type { AnalysisContext, InteractionTrace } from "../context.js";
+import { firstCommitAfterInput, groupInteractionTimings, inputStart, requestWait, isBlockingTask, taskLengthMs } from "../interactions.js";
+import { describeScript } from "../scripts.js";
 import {
   cascadeRoot,
   createInsight,
@@ -26,6 +26,8 @@ import {
 export const RENDER_LATENCY_MIN_MS = 50;
 /** A request counts as blocking when it covers this share of the delay. */
 const BLOCKING_SHARE = 0.5;
+/** A delay that nothing measured accounts for is a weaker finding. */
+const UNEXPLAINED_WEIGHT_FACTOR = 0.6;
 
 /** Long tasks overlapping [start, end] (longTasks sorted by timestamp). */
 export function overlappingLongTasks(longTasks: readonly LongTaskEvent[], start: number, end: number): LongTaskEvent[] {
@@ -53,15 +55,14 @@ function overlapMs(task: LongTaskEvent, start: number, end: number): number {
   return Math.min(frameOverlap, taskLengthMs(task));
 }
 
-function scriptSummary(tasks: readonly LongTaskEvent[]): string | undefined {
-  let best: { name: string; duration: number } | undefined;
+function scriptSummary(tasks: readonly LongTaskEvent[], trace: InteractionTrace | undefined): string | undefined {
+  let best: { script: LongTaskScript; task: LongTaskEvent } | undefined;
   for (const t of tasks) {
     for (const s of t.scripts ?? []) {
-      const name = s.sourceFunctionName ? `${s.sourceFunctionName} (${s.invoker})` : s.invoker;
-      if (!best || s.duration > best.duration) best = { name, duration: s.duration };
+      if (!best || s.duration > best.script.duration) best = { script: s, task: t };
     }
   }
-  return best ? `${best.name}, ${Math.round(best.duration)}ms` : undefined;
+  return best ? `${describeScript(best.script, best.task, trace)}, ${Math.round(best.script.duration)}ms` : undefined;
 }
 
 // ── Rule 3: interaction -> first render latency ─────────────────────
@@ -79,15 +80,23 @@ export const interactionRenderLatencyRule: AnalysisRule = {
 
       // Blocking request: must have *finished* before the first render.
       let blocking: NetworkEvent | undefined;
+      let blockingMs = 0;
       for (const req of trace.networkRequests) {
-        const end = eventEnd(req);
-        if (req.timestamp < trace.startTime - 1 || end > commit.timestamp) continue;
-        if (req.duration < Math.max(RENDER_LATENCY_MIN_MS, delay * BLOCKING_SHARE)) continue;
-        if (!blocking || req.duration > blocking.duration) blocking = req;
+        const wait = requestWait(trace, req);
+        if (req.timestamp < trace.startTime - 1 || wait.end > commit.timestamp) continue;
+        if (wait.ms < Math.max(RENDER_LATENCY_MIN_MS, delay * BLOCKING_SHARE)) continue;
+        if (!blocking || wait.ms > blockingMs) {
+          blocking = req;
+          blockingMs = wait.ms;
+        }
       }
       const tasks = overlappingLongTasks(context.longTasks, t0, commit.timestamp);
       let blockedMs = 0;
       for (const t of tasks) blockedMs += overlapMs(t, t0, commit.timestamp);
+
+      let handlerMs = 0;
+      for (const t of trace.interactionTimings) handlerMs = Math.max(handlerMs, t.processingMs);
+      const explained = blocking !== undefined || blockedMs > 0 || handlerMs >= delay * BLOCKING_SHARE;
 
       const root = cascadeRoot(commit.renders);
       const evidence: Evidence[] = [
@@ -98,7 +107,7 @@ export const interactionRenderLatencyRule: AnalysisRule = {
           unit: "ms",
           threshold: RENDER_LATENCY_MIN_MS,
           eventIds: [trace.committedTrigger.eventId, ...ids(commit.renders, 10)],
-          weight: scaledWeight(delay, RENDER_LATENCY_MIN_MS, 0.35, 0.6, 6),
+          weight: scaledWeight(delay, RENDER_LATENCY_MIN_MS, 0.35, 0.6, 6) * (explained ? 1 : UNEXPLAINED_WEIGHT_FACTOR),
         },
         traceEvidence(trace, []),
       ];
@@ -106,7 +115,7 @@ export const interactionRenderLatencyRule: AnalysisRule = {
         evidence.push({
           kind: "correlation",
           label: `Request ${blocking.url} finished before the first render`,
-          value: roundMs(blocking.duration),
+          value: roundMs(blockingMs),
           unit: "ms",
           eventIds: [blocking.eventId],
           weight: 0.35,
@@ -123,15 +132,18 @@ export const interactionRenderLatencyRule: AnalysisRule = {
           weight: blockedMs >= delay * 0.5 ? 0.35 : 0.15,
         });
       }
-      const script = scriptSummary(tasks);
+      const script = scriptSummary(tasks, trace);
       let cause: string;
       let fix: string;
       if (blocking) {
-        cause = `The UI waited for ${blocking.url} (${Math.round(blocking.duration)}ms) before ${root} could render.`;
+        cause = `The UI waited for ${blocking.url} (${Math.round(blockingMs)}ms) before ${root} could render.`;
         fix = `Render optimistic/pending UI immediately, prefetch or cache ${blocking.url}, or move the request off the critical path.`;
       } else if (blockedMs > 0) {
         cause = `The main thread was blocked for ${Math.round(blockedMs)}ms by long tasks${script ? ` (${script})` : ""} before ${root} rendered.`;
         fix = "Break up long tasks (yield with scheduler.yield()/setTimeout), defer non-critical work, or move computation to a worker.";
+      } else if (!explained) {
+        cause = `No request and no long task accounts for the delay before ${root} rendered. The update was probably scheduled later (a timer, an animation frame or other async work); in a browser that does not report long tasks, the handler itself may be slow.`;
+        fix = `Look for a timer, debounce or awaited work between the ${trace.committedTrigger.eventType} and the state update in ${root}, and give immediate feedback if the delay is intended.`;
       } else {
         cause = `Synchronous work in the ${trace.committedTrigger.eventType} handler or in rendering ${root} delayed the first update.`;
         fix = `Split heavy work in the handler, defer non-urgent updates with startTransition, or memoize expensive render work in ${root}.`;
@@ -217,7 +229,7 @@ export const slowInteractionRule: AnalysisRule = {
           });
         }
       }
-      const script = scriptSummary(tasks);
+      const script = scriptSummary(tasks, trace);
       if (tasks.length > 0) {
         evidence.push({
           kind: "correlation",

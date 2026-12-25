@@ -93,6 +93,8 @@ export interface InsightDraft {
   category: InsightCategory;
   severity: Severity;
   source: string;
+  /** Source used in the id when `source` itself can change as the window grows. */
+  idSource?: string;
   /** Stable anchor: trace trigger eventId or first evidence eventId. */
   anchor: string;
   message: string;
@@ -114,7 +116,7 @@ export function createInsight(draft: InsightDraft): Insight {
   const metadata: InsightMetadata = { ...draft.metadata };
   if (draft.traceId !== undefined) metadata.traceId = draft.traceId;
   if (draft.impactEstimated) metadata.impactEstimated = true;
-  const id = buildInsightId(draft.issueType, draft.source, draft.anchor);
+  const id = buildInsightId(draft.issueType, draft.idSource ?? draft.source, draft.anchor);
   metadata.dedupeKey = id;
   const insight: Insight = {
     id,

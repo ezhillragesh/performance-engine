@@ -168,10 +168,18 @@ function isEffectState(value: unknown): boolean {
 }
 
 /**
+ * useMemo / useCallback store `[value, deps]`. A recomputed memo is a result
+ * of the render (its deps changed, or it has none), never the cause of it.
+ */
+function isMemoState(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 2 && (value[1] === null || Array.isArray(value[1]));
+}
+
+/**
  * Function components: a hook's memoizedState changed. Covers queue-backed
  * hooks (useState/useReducer/useSyncExternalStore) and queue-less value hooks
  * such as useDeferredValue (whose deferred re-render only changes the hook
- * value) or a recomputed useMemo. Effect hooks are skipped (see above).
+ * value). Effect and memo hooks are skipped (see above).
  */
 function hooksChanged(prev: unknown, next: unknown): boolean {
   let a = prev as HookLike | null | undefined;
@@ -180,7 +188,7 @@ function hooksChanged(prev: unknown, next: unknown): boolean {
   while (b && typeof b === "object" && guard < 500) {
     guard += 1;
     const hasQueue = b.queue !== null && b.queue !== undefined;
-    if (hasQueue || !isEffectState(b.memoizedState)) {
+    if (hasQueue || (!isEffectState(b.memoizedState) && !isMemoState(b.memoizedState))) {
       if (!a || a.memoizedState !== b.memoizedState) return true;
     }
     a = a?.next;

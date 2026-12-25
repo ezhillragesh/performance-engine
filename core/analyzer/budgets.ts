@@ -5,7 +5,7 @@
 import type { BudgetKey, BudgetResult, BudgetStatus, PerformanceBudgets } from "../types/insights.js";
 import type { AnalysisContext } from "./context.js";
 import { collapseRendersPerCommit, isActionTrace } from "./context.js";
-import { firstCommitAfterInput, groupInteractionTimings, inputStart, renderCost, taskLengthMs } from "./interactions.js";
+import { firstCommitAfterInput, groupInteractionTimings, inputStart, renderCost, requestWait, taskLengthMs } from "./interactions.js";
 import { max, percentile } from "./stats.js";
 
 export const DEFAULT_BUDGETS: Readonly<PerformanceBudgets> = Object.freeze({
@@ -117,7 +117,10 @@ export function evaluateBudgets(
   for (const trace of context.traces) {
     if (trace.renders.length > 0) rendersPerTrace.push(collapseRendersPerCommit(trace.commits).length);
   }
-  const requests = context.network.map((n) => n.duration);
+  const requests = context.network.map((n) => {
+    const trace = n.traceId !== undefined ? context.traceById.get(n.traceId) : undefined;
+    return trace ? requestWait(trace, n).ms : n.duration;
+  });
 
   let updates = 0;
   for (const r of context.renders) if (r.phase !== "mount") updates += 1;
