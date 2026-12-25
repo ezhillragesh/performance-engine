@@ -1,61 +1,40 @@
-import { h, s, icon, replaceChildren, ellipsis, copyButton } from "../dom.js";
-import {
-  formatMs,
-  formatPct,
-  formatCount,
-  formatValue,
-  gradeLabel,
-  isNum,
-  SEVERITIES,
-  capitalize,
-  shortUrl,
-  safeMax,
-} from "../format.js";
+import { h, s, replaceChildren, ellipsis, copyButton } from "../dom.js";
+import { formatMs, formatPct, formatCount, formatValue, gradeLabel, isNum, pluralize, SEVERITIES, shortUrl, safeMax } from "../format.js";
 import { activitySeries, mergeComponentStats, renderTimingMissing } from "../derive.js";
 import { sessionMarkdown } from "../report.js";
 import { VITALS, rateVital, formatVital, vitalThresholds } from "../vitals.js";
 
 // Budgets that can only be measured with render data from the engine.
 const RENDER_BUDGETS = new Set(["componentRenderMs", "rendersPerInteraction", "wastedRenderPct"]);
-const NEEDS_ENGINE = "Needs engine: React renders are recorded by the perf engine inside the page.";
+const NEEDS_ENGINE = "Needs the engine: React renders are recorded inside the page.";
+const BUDGET_STATUS = { pass: "Within limit", warn: "Close to limit", fail: "Over limit", "no-data": "No data" };
+const VITAL_RATING = { good: "Good", "needs-improvement": "Needs work", poor: "Poor" };
 
 export function createOverviewView(ctx) {
   const el = h("section", { class: "view view-overview", "aria-label": "Overview" });
 
   function render() {
     const snap = ctx.store.data.snapshot;
-    if (!snap) {
-      replaceChildren(el, ctx.statusEmpty());
-      return;
-    }
+    if (!snap) return void replaceChildren(el, ctx.statusEmpty());
     const sum = snap.summary;
     const limited = ctx.store.limited;
+    const untimed = renderTimingMissing(snap.events);
     replaceChildren(
       el,
       h(
         "div",
-        { class: "overview-grid" },
+        { class: "overview" },
         h(
           "div",
-          { class: "card card-score" },
-          scoreRing(sum, limited),
-          kpiTiles(sum, ctx, limited),
-          h(
-            "div",
-            { class: "score-actions" },
-            copyButton({ label: "Copy summary", title: "Copy a Markdown performance report (score, vitals, budgets, top insights) for an issue or PR", className: "btn btn-small", getText: () => sessionMarkdown(ctx.store.data.snapshot, { ...ctx.actions.reportContext(), vitals: ctx.store.vitals }) }),
-          ),
+          { class: "overview-head" },
+          scoreLine(sum, limited),
+          h("span", { class: "spacer" }),
+          copyButton({ label: "Copy summary", title: "Copy a Markdown performance report (score, vitals, budgets, top insights) for an issue or PR", getText: () => sessionMarkdown(ctx.store.data.snapshot, { ...ctx.actions.reportContext(), vitals: ctx.store.vitals }) }),
         ),
+        countTiles(sum, ctx, limited),
         vitalsCard(ctx.store.vitals, ctx.store.state.imported, ctx),
-        h(
-          "div",
-          { class: "card card-activity" },
-          h("div", { class: "card-head" }, h("h2", { text: "Activity" }), h("span", { class: "caption", text: `${formatCount(snap.events.length)} events${snap.droppedEvents ? ` · ${formatCount(snap.droppedEvents)} trimmed` : ""}` })),
-          sparkline(activitySeries(snap.events, 60)),
-        ),
-        budgetsCard(sum.budgets, ctx, limited),
-        limited ? needsEngineCard(ctx) : topComponentsCard(mergeComponentStats(sum.topComponents, snap.events).slice(0, 8), ctx, renderTimingMissing(snap.events)),
-        topRequestsCard(sum.topRequests.slice(0, 8), ctx),
+        h("div", { class: "overview-grid" }, budgetsCard(sum.budgets, ctx, limited), h("div", { class: "overview-col" }, limited ? needsEngineCard(ctx) : topComponentsCard(mergeComponentStats(sum.topComponents, snap.events).slice(0, 6), ctx, untimed), topRequestsCard(sum.topRequests.slice(0, 6), ctx))),
+        activityCard(snap),
       ),
     );
   }
@@ -63,257 +42,170 @@ export function createOverviewView(ctx) {
   return { el, render };
 }
 
-function scoreRing(sum, limited) {
+function scoreLine(sum, limited) {
   const score = isNum(sum.score) ? Math.round(sum.score) : null;
-  const r = 34;
-  const c = 2 * Math.PI * r;
-  const grade = sum.grade || "none";
-  const ring = s(
-    "svg",
-    { class: `score-ring grade-${grade}`, viewBox: "0 0 84 84", width: 84, height: 84, role: "img", "aria-label": `Health score ${score ?? "unknown"}` },
-    s("circle", { class: "ring-track", cx: 42, cy: 42, r, fill: "none", "stroke-width": 7 }),
-    s("circle", {
-      class: "ring-value",
-      cx: 42,
-      cy: 42,
-      r,
-      fill: "none",
-      "stroke-width": 7,
-      "stroke-linecap": "round",
-      "stroke-dasharray": `${((score ?? 0) / 100) * c} ${c}`,
-      transform: "rotate(-90 42 42)",
-    }),
-    s("text", { class: "ring-text", x: 42, y: 47, "text-anchor": "middle", text: score === null ? "—" : String(score) }),
-  );
+  const tone = { good: "text-good", "needs-improvement": "text-warn", poor: "text-bad" }[sum.grade];
   return h(
-    "div",
-    { class: "score" },
-    ring,
-    h(
-      "div",
-      { class: "score-meta" },
-      h("span", { class: "caption", text: "Health score" }),
-      h("strong", { class: `grade-text grade-${grade}`, text: gradeLabel(sum.grade) }),
-      limited ? h("span", { class: "caption muted", title: "Scored without render data or causal traces.", text: "limited data" }) : null,
-    ),
+    "p",
+    { class: "score", title: "Weighted from insights and budgets in this session" },
+    h("span", { text: "Health score " }),
+    h("strong", { class: "num", text: score === null ? "—" : String(score) }),
+    score === null ? null : h("span", { text: " of 100, " }),
+    score === null ? null : h("span", { class: tone, text: gradeLabel(sum.grade).toLowerCase() }),
+    limited ? h("span", { title: "Scored without render data or causal traces.", text: " (limited data)" }) : null,
   );
 }
 
-function tile(label, value, sub, tone, onClick, title) {
+/** One count: neutral number, with `failing` (the part that is over a limit) coloured on its own. */
+function tile({ label, value, sub, failing, tone = "bad", onClick, title }) {
   return h(
     onClick ? "button" : "div",
-    { class: ["kpi", tone ? `tone-${tone}` : "", onClick ? "kpi-link" : ""], type: onClick ? "button" : undefined, onClick, title },
-    h("span", { class: "caption", text: label }),
-    h("span", { class: "kpi-value num", text: value }),
-    h("span", { class: "kpi-sub", text: sub }),
+    { class: "tile", type: onClick ? "button" : undefined, onClick, title },
+    h("span", { class: "tile-label", text: label }),
+    h("span", { class: "tile-value num", text: value }),
+    h("span", { class: ["tile-sub num", failing ? `text-${tone}` : ""], text: failing || sub }),
   );
 }
 
-function kpiTiles(sum, ctx, limited) {
+function countTiles(sum, ctx, limited) {
   const budgets = ctx.store.budgets();
-  const wastedPct = sum.renders ? (sum.wastedRenders / sum.renders) * 100 : null;
-  const latTone = !isNum(sum.interactionP75Ms) ? "" : sum.interactionP75Ms > budgets.interactionLatencyMs ? "bad" : sum.interactionP75Ms > budgets.interactionLatencyMs * 0.8 ? "warn" : "good";
+  const go = (view) => () => ctx.actions.setView(view);
+  const wastedPct = sum.renders ? (sum.wastedRenders / sum.renders) * 100 : 0;
+  const slow = isNum(sum.interactionP75Ms) && sum.interactionP75Ms > budgets.interactionLatencyMs;
   const counts = sum.insightCounts;
-  const totalInsights = SEVERITIES.reduce((a, k) => a + (counts[k] || 0), 0);
-  const sevRow = h(
-    "span",
-    { class: "sev-counts" },
-    SEVERITIES.map((k) => h("span", { class: `sev-count sev-${k}`, title: capitalize(k) }, h("span", { class: "dot" }), h("span", { class: "num", text: counts[k] || 0 }))),
-  );
-  const insightsTile = h(
-    "button",
-    { type: "button", class: ["kpi", "kpi-link", counts.critical ? "tone-bad" : counts.high ? "tone-warn" : ""], onClick: () => ctx.actions.setView("insights") },
-    h("span", { class: "caption", text: "Insights" }),
-    h("span", { class: "kpi-value num", text: String(totalInsights) }),
-    sevRow,
-  );
+  const total = SEVERITIES.reduce((a, k) => a + (counts[k] || 0), 0);
+  const worst = SEVERITIES.find((k) => counts[k]);
   return h(
     "div",
-    { class: "kpis" },
-    tile("Interaction p75", formatMs(sum.interactionP75Ms), `worst ${formatMs(sum.interactionMaxMs)} · ${formatCount(sum.interactions)} measured`, latTone, () => ctx.actions.setView("timeline")),
+    { class: "tiles" },
+    tile({ label: "Insights", value: String(total), sub: worst ? `${counts[worst]} ${worst}` : "none", failing: worst === "critical" || worst === "high" ? `${counts[worst]} ${worst}` : "", tone: worst === "critical" ? "bad" : "warn", onClick: go("insights") }),
+    tile({ label: "Interaction p75", value: formatMs(sum.interactionP75Ms), sub: sum.interactions ? `${formatCount(sum.interactions)} measured` : "none measured", failing: slow ? `over ${formatMs(budgets.interactionLatencyMs)}` : "", onClick: go("timeline"), title: `Slowest ${formatMs(sum.interactionMaxMs)}` }),
     limited
-      ? tile("Renders", "—", "Needs engine", "na", undefined, NEEDS_ENGINE)
-      : tile("Renders", formatCount(sum.renders), wastedPct === null ? "no renders" : `${formatPct(wastedPct, 0)} wasted`, wastedPct !== null && wastedPct > budgets.wastedRenderPct ? "warn" : "", () => ctx.actions.setView("components")),
-    tile("Long tasks", formatCount(sum.longTasks), `${formatMs(sum.totalBlockingMs)} blocking`, sum.totalBlockingMs > 300 ? "bad" : sum.longTasks ? "warn" : "", () => ctx.actions.setView("timeline")),
-    tile("Requests", formatCount(sum.requests), sum.failedRequests ? `${sum.failedRequests} failed` : "no failures", sum.failedRequests ? "bad" : "", () => ctx.actions.setView("network")),
-    insightsTile,
+      ? tile({ label: "Renders", value: "—", sub: "needs the engine", title: NEEDS_ENGINE })
+      : tile({ label: "Renders", value: formatCount(sum.renders), sub: sum.renders ? `${formatPct(wastedPct)} wasted` : "none", failing: wastedPct > budgets.wastedRenderPct ? `${formatPct(wastedPct)} wasted` : "", tone: "warn", onClick: go("components") }),
+    tile({ label: "Long tasks", value: formatCount(sum.longTasks), sub: `${formatMs(sum.totalBlockingMs)} blocking`, failing: sum.totalBlockingMs > 300 ? `${formatMs(sum.totalBlockingMs)} blocking` : "", onClick: go("timeline") }),
+    tile({ label: "Requests", value: formatCount(sum.requests), sub: "none failed", failing: sum.failedRequests ? `${sum.failedRequests} failed` : "", onClick: go("network") }),
   );
 }
 
-function sparkline(series) {
+function card(title, note, action, ...body) {
+  return h("section", { class: "card" }, h("div", { class: "card-head" }, h("h2", { text: title }), note, h("span", { class: "spacer" }), action), body);
+}
+
+function activityCard(snap) {
+  const series = activitySeries(snap.events, 60);
+  const note = `${pluralize(snap.events.length, "event")}${snap.droppedEvents ? `, ${formatCount(snap.droppedEvents)} older ones dropped` : ""}`;
+  if (series.length < 2) return card("Activity", null, null, h("p", { class: "caption", text: "No events yet." }));
   const w = 300;
-  const hgt = 48;
-  if (series.length < 2) return h("p", { class: "caption muted", text: "No events yet." });
+  const hgt = 40;
   const max = safeMax(series, 1) || 1;
-  const pts = series.map((v, i) => [(i / (series.length - 1)) * w, hgt - 2 - (v / max) * (hgt - 6)]);
-  const line = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
-  const area = `${line} L${w} ${hgt} L0 ${hgt} Z`;
-  return h(
-    "div",
-    { class: "sparkline-wrap" },
-    s(
-      "svg",
-      { class: "sparkline", viewBox: `0 0 ${w} ${hgt}`, preserveAspectRatio: "none", role: "img", "aria-label": `Activity, peak ${Math.round(max)} events per second` },
-      s("path", { class: "spark-area", d: area }),
-      s("path", { class: "spark-line", d: line, fill: "none", "vector-effect": "non-scaling-stroke" }),
-    ),
-    h("span", { class: "caption muted", text: `peak ${Math.round(max)} ev/s` }),
+  const line = series.map((v, i) => `${i ? "L" : "M"}${((i / (series.length - 1)) * w).toFixed(1)} ${(hgt - 1 - (v / max) * (hgt - 4)).toFixed(1)}`).join(" ");
+  return card(
+    "Activity",
+    h("span", { class: "caption num", text: `${note}, peak ${Math.round(max)} per second` }),
+    null,
+    s("svg", { class: "sparkline", viewBox: `0 0 ${w} ${hgt}`, preserveAspectRatio: "none", role: "img", "aria-label": `Activity over time, peak ${Math.round(max)} events per second` }, s("path", { d: line, fill: "none", "vector-effect": "non-scaling-stroke" })),
   );
 }
 
 function budgetsCard(budgets, ctx, limited) {
-  const body = budgets.length
-    ? h(
-        "ul",
-        { class: "budget-list" },
-        budgets.map((b) => {
-          if (limited && RENDER_BUDGETS.has(b.key)) {
+  return card(
+    "Budgets",
+    null,
+    ctx.store.readOnly ? null : h("button", { type: "button", class: "btn", onClick: (e) => ctx.actions.openBudgets(e.currentTarget), text: "Edit" }),
+    budgets.length
+      ? h(
+          "ul",
+          { class: "budget-list" },
+          budgets.map((b) => {
+            const na = limited && RENDER_BUDGETS.has(b.key);
+            const status = na ? "no-data" : b.status;
+            const ratio = !na && isNum(b.actual) && b.limit > 0 ? Math.min(1, b.actual / b.limit) : 0;
             return h(
               "li",
-              { class: "budget budget-no-data budget-na", title: NEEDS_ENGINE },
-              h("div", { class: "budget-row" }, ellipsis(b.label, "budget-label"), h("span", { class: "pill pill-no-data", text: "Needs engine" })),
-              h("div", { class: "budget-bar", "aria-hidden": "true" }, h("span", { class: "budget-fill", style: { width: "0%" } })),
-              h("div", { class: "budget-nums caption num" }, h("span", { text: `— / ${formatValue(b.limit, b.unit)}` })),
+              { class: `budget budget-${status}`, title: na ? NEEDS_ENGINE : b.samples ? `${b.violations} of ${b.samples} over the limit` : null },
+              h("span", { class: "budget-label", text: b.label }),
+              h("span", { class: "budget-value num" }, h("strong", { text: na ? "—" : formatValue(b.actual, b.unit) }), ` of ${formatValue(b.limit, b.unit)}`),
+              h("span", { class: "bar", role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(ratio * 100), "aria-label": b.label }, h("span", { style: { width: `${ratio * 100}%` } })),
+              h("span", { class: "budget-status", text: na ? "Needs the engine" : BUDGET_STATUS[b.status] || "No data" }),
             );
-          }
-          const ratio = isNum(b.actual) && b.limit > 0 ? b.actual / b.limit : 0;
-          return h(
-            "li",
-            { class: `budget budget-${b.status}` },
-            h("div", { class: "budget-row" }, ellipsis(b.label, "budget-label"), h("span", { class: `pill pill-${b.status}`, text: b.status === "no-data" ? "No data" : capitalize(b.status) })),
-            h(
-              "div",
-              { class: "budget-bar", role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(Math.min(ratio, 1) * 100), "aria-label": b.label },
-              h("span", { class: "budget-fill", style: { width: `${Math.min(ratio, 1) * 100}%` } }),
-            ),
-            h("div", { class: "budget-nums caption num" }, h("span", { text: `${formatValue(b.actual, b.unit)} / ${formatValue(b.limit, b.unit)}` }), b.samples ? h("span", { text: `${b.violations}/${b.samples} over` }) : null),
-          );
-        }),
-      )
-    : h("p", { class: "caption muted", text: "No budget results in this snapshot." });
-  return h(
-    "div",
-    { class: "card card-budgets" },
-    h("div", { class: "card-head" }, h("h2", { text: "Budgets" }), ctx.store.readOnly ? null : h("button", { type: "button", class: "btn btn-small", onClick: (e) => ctx.actions.openBudgets(e.currentTarget) }, icon("gauge", 14), h("span", { text: "Edit" }))),
-    body,
+          }),
+        )
+      : h("p", { class: "caption", text: "No budget results in this snapshot." }),
   );
 }
 
-function topComponentsCard(rows, ctx, noTiming) {
-  const max = safeMax(rows.map((r) => r.totalMs), 1) || 1;
-  return h(
-    "div",
-    { class: "card card-mini" },
-    h("div", { class: "card-head" }, h("h2", { text: "Top components" }), h("button", { type: "button", class: "btn-link", onClick: () => ctx.actions.setView("components"), text: "All" })),
-    noTiming ? h("p", { class: "caption muted", title: "React production builds report renders but not their duration; component names are usually minified.", text: "Production React build: no render timings." }) : null,
+function topComponentsCard(rows, ctx, untimed) {
+  return card(
+    "Top components",
+    null,
+    h("button", { type: "button", class: "btn", onClick: () => ctx.actions.setView("components"), text: "Show all" }),
+    untimed ? h("p", { class: "caption", title: "React production builds report renders but not how long they took.", text: "Render time is unknown in this production React build." }) : null,
     rows.length
       ? h(
           "table",
           { class: "mini-table" },
-          h("thead", null, h("tr", null, h("th", { text: "Component" }), h("th", { class: "r", text: "Renders" }), h("th", { class: "r", text: "Total" }))),
+          h("thead", null, h("tr", null, h("th", { scope: "col", text: "Component" }), h("th", { scope: "col", class: "r", text: "Renders" }), h("th", { scope: "col", class: "r", text: "Total" }))),
           h(
             "tbody",
             null,
-            rows.map((r) =>
-              h(
-                "tr",
-                { class: "clickable", tabIndex: 0, onClick: () => ctx.actions.filterInsightsBy(r.name), onKeydown: (e) => e.key === "Enter" && ctx.actions.filterInsightsBy(r.name) },
-                h("td", null, ellipsis(r.name)),
-                h("td", { class: "r num" }, String(r.renders), r.wasted ? h("span", { class: "muted", text: ` · ${r.wasted}w` }) : null),
-                h("td", { class: "r num bar-cell" }, h("span", { class: "inline-bar", style: { width: `${(r.totalMs / max) * 100}%` } }), h("span", { text: formatMs(r.totalMs) })),
-              ),
-            ),
+            rows.map((r) => h("tr", null, h("td", null, h("button", { type: "button", class: "btn-link mono ellipsis", title: `Show insights that mention ${r.name}`, onClick: () => ctx.actions.filterInsightsBy(r.name), text: r.name })), h("td", { class: "r num", text: String(r.renders) }), h("td", { class: "r num", text: untimed ? "—" : formatMs(r.totalMs) }))),
           ),
         )
-      : h("p", { class: "caption muted", text: "No renders recorded." }),
+      : h("p", { class: "caption", text: "No renders recorded." }),
   );
 }
 
 function topRequestsCard(rows, ctx) {
-  return h(
-    "div",
-    { class: "card card-mini" },
-    h("div", { class: "card-head" }, h("h2", { text: "Top requests" }), h("button", { type: "button", class: "btn-link", onClick: () => ctx.actions.setView("network"), text: "All" })),
+  return card(
+    "Top requests",
+    null,
+    h("button", { type: "button", class: "btn", onClick: () => ctx.actions.setView("network"), text: "Show all" }),
     rows.length
       ? h(
           "table",
           { class: "mini-table" },
-          h("thead", null, h("tr", null, h("th", { text: "Request" }), h("th", { class: "r", text: "Count" }), h("th", { class: "r", text: "Max" }))),
-          h(
-            "tbody",
-            null,
-            rows.map((r) =>
-              h(
-                "tr",
-                { class: r.errors ? "row-error" : "" },
-                h("td", null, h("span", { class: "method", text: r.method }), ellipsis(shortUrl(r.url, 200))),
-                h("td", { class: "r num" }, String(r.count), r.errors ? h("span", { class: "text-bad", text: ` · ${r.errors} err` }) : null),
-                h("td", { class: "r num", text: formatMs(r.maxMs) }),
-              ),
-            ),
-          ),
+          h("thead", null, h("tr", null, h("th", { scope: "col", text: "Request" }), h("th", { scope: "col", class: "r", text: "Count" }), h("th", { scope: "col", class: "r", text: "Slowest" }))),
+          h("tbody", null, rows.map((r) => h("tr", null, h("td", null, ellipsis(`${r.method} ${shortUrl(r.url, 200)}`, "mono")), h("td", { class: "r num" }, String(r.count), r.errors ? h("span", { class: "text-bad", text: `, ${r.errors} failed` }) : null), h("td", { class: "r num", text: formatMs(r.maxMs) })))),
         )
-      : h("p", { class: "caption muted", text: "No requests recorded." }),
+      : h("p", { class: "caption", text: "No requests recorded." }),
   );
 }
-
 
 function vitalsCard(vitals, imported, ctx) {
   const v = vitals || {};
   const inpAttr = v.attribution?.inp;
-  const inpTrace = inpAttr?.traceId && ctx.store.data.snapshot?.tracesById.get(inpAttr.traceId) ? inpAttr.traceId : null;
-  const tiles = VITALS.map((meta) => {
+  const inpTrace = inpAttr?.traceId && ctx.store.data.snapshot?.tracesById.has(inpAttr.traceId) ? inpAttr.traceId : null;
+  const rows = VITALS.map((meta) => {
     const value = v[meta.key];
     const rating = rateVital(meta, value);
-    const max = meta.poor * 1.5;
-    const pos = typeof value === "number" ? Math.min(1, value / max) : null;
-    let sub = vitalThresholds(meta);
-    if (meta.key === "inp" && value == null && v.interactions > 0) sub = `all ${v.interactions} interactions < 16 ms`;
+    const noInp = meta.key === "inp" && value == null && v.interactions > 0;
     return h(
       "div",
-      { class: ["vital", rating ? `vital-${rating}` : "vital-none"], title: `${meta.name}\n${vitalThresholds(meta)}` },
-      h(
-        "div",
-        { class: "vital-head" },
-        h("span", { class: "vital-label", text: meta.label }),
-        rating ? h("span", { class: `pill pill-vital-${rating}`, text: rating === "good" ? "Good" : rating === "poor" ? "Poor" : "Needs work" }) : null,
-      ),
-      h("span", { class: "vital-value num", text: formatVital(meta, value) }),
-      h(
-        "div",
-        { class: "vital-meter", "aria-hidden": "true" },
-        h("span", { class: "seg seg-good", style: { width: `${(meta.good / max) * 100}%` } }),
-        h("span", { class: "seg seg-ni", style: { width: `${((meta.poor - meta.good) / max) * 100}%` } }),
-        h("span", { class: "seg seg-poor", style: { width: `${((max - meta.poor) / max) * 100}%` } }),
-        pos === null ? null : h("span", { class: "vital-marker", style: { left: `${pos * 100}%` } }),
-      ),
-      h("span", { class: "vital-sub caption", text: sub }),
+      { class: "vital", title: `${meta.name}: ${vitalThresholds(meta)}` },
+      h("span", { class: "tile-label", text: meta.label }),
+      h("span", { class: "tile-value num", text: formatVital(meta, value) }),
+      h("span", { class: ["tile-sub", rating ? { good: "text-good", "needs-improvement": "text-warn", poor: "text-bad" }[rating] : ""], text: noInp ? "all under 16 ms" : rating ? VITAL_RATING[rating] : "not measured" }),
     );
   });
   const notes = [];
   if (v.lcpTarget) notes.push(`LCP element ${v.lcpTarget}`);
-  if (inpAttr) notes.push(`INP ${inpAttr.name} on ${inpAttr.target}`);
-  else if (v.interactions) notes.push(`INP from ${formatCount(v.interactions)} interaction${v.interactions === 1 ? "" : "s"}`);
-  return h(
-    "div",
-    { class: "card card-vitals" },
-    h(
-      "div",
-      { class: "card-head" },
-      h("h2", { text: "Web Vitals" }),
-      ellipsis(vitals ? notes.join(" · ") || "This page load" : imported ? "Not included in this bundle" : "Waiting for the page…", "caption muted card-note"),
-      inpTrace ? h("button", { type: "button", class: "btn-link", title: "Open the causal trace of the slowest interaction", onClick: () => ctx.actions.openTrace(inpTrace), text: "INP trace" }) : null,
-    ),
-    h("div", { class: "vitals" }, tiles),
+  if (inpAttr) notes.push(`INP from ${inpAttr.name} on ${inpAttr.target}`);
+  else if (v.interactions) notes.push(`INP from ${pluralize(v.interactions, "interaction")}`);
+  return card(
+    "Web Vitals",
+    ellipsis(vitals ? notes.join(", ") || "This page load" : imported ? "Not included in this bundle" : "Waiting for the page", "caption"),
+    inpTrace ? h("button", { type: "button", class: "btn", title: "Open the trace of the slowest interaction", onClick: () => ctx.actions.openTrace(inpTrace), text: "Open INP trace" }) : null,
+    h("div", { class: "vitals" }, rows),
   );
 }
 
 function needsEngineCard(ctx) {
-  return h(
-    "div",
-    { class: "card card-mini card-needs-engine" },
-    h("div", { class: "card-head" }, h("h2", { text: "Top components" }), h("span", { class: "pill pill-no-data", text: "Needs engine" })),
-    h("p", { class: "caption muted", text: "Render counts, wasted renders and render cost come from the engine's React instrumentation." }),
-    ctx.store.readOnly ? null : h("div", { class: "cta-inline" }, ctx.siteAccess.enableButton({ small: true }), h("button", { type: "button", class: "btn-link", onClick: () => ctx.actions.openInstall(), text: "How to install" })),
+  return card(
+    "Top components",
+    null,
+    null,
+    h("p", { class: "caption", text: "Render counts, wasted renders and render cost come from the engine's React instrumentation." }),
+    ctx.store.readOnly ? null : h("div", { class: "actions" }, ctx.siteAccess.enableButton(), h("button", { type: "button", class: "btn", onClick: () => ctx.actions.openInstall(), text: "How to install" })),
   );
 }

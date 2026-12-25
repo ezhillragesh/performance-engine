@@ -2,7 +2,7 @@
 // so it can run in Node. Inputs are validated panel data; page-provided strings are still
 // untrusted, so they are flattened to one line and escaped for Markdown (no raw HTML, no tables
 // broken by "|"). Page URLs are reduced to origin + path: queries and hashes may carry PII.
-import { humanizeIssueType, humanizeCategory, capitalize, formatMs, formatValue, formatPct, formatCount, isNum, SEVERITIES } from "./format.js";
+import { humanizeIssueType, humanizeCategory, capitalize, formatMs, formatValue, formatPct, formatCount, confidenceText, evidenceKindLabel, evidenceValueText, insightFigures, isNum, SEVERITIES } from "./format.js";
 import { VITALS, rateVital, formatVital } from "./vitals.js";
 
 const MODE_LABEL = { app: "app engine", injected: "injected engine", devtools: "DevTools-only data", imported: "imported bundle" };
@@ -56,17 +56,17 @@ export function insightMarkdown(entry, ctx = {}) {
   const out = [];
   out.push(`### ${mdText(humanizeIssueType(i.issueType), 120)}: ${mdText(i.source, 160)}`);
   out.push("");
-  out.push(`**${capitalize(i.severity)}** · ${humanizeCategory(i.category)} · confidence ${formatPct(Math.round((i.confidence || 0) * 100))} · est. delay ${formatMs(i.impact.estimatedDelayMs)}${isNum(i.impact.renderCostMs) ? ` · render cost ${formatMs(i.impact.renderCostMs)}` : ""}`);
+  out.push(`**${capitalize(i.severity)}** · ${humanizeCategory(i.category)} · confidence: ${confidenceText(i.confidence).toLowerCase()} · ${insightFigures(i).join(" · ")}${m.renderCostUnknown ? " · render cost unknown" : ""}`);
   out.push("");
   if (i.message) out.push(mdText(i.message, 600), "");
   if (i.cause) out.push(`**Cause:** ${mdText(i.cause, 800)}`, "");
   if (i.possibleFix) out.push(`**Suggested fix:** ${mdText(i.possibleFix, 800)}`, "");
   if (i.evidence.length) {
-    out.push("| Evidence | Value | Limit | Weight |", "| --- | ---: | ---: | ---: |");
+    out.push("| Evidence | Basis | Value | Limit |", "| --- | --- | ---: | ---: |");
     for (const ev of i.evidence.slice().sort((a, b) => b.weight - a.weight).slice(0, 12)) {
-      const value = typeof ev.value === "number" ? formatValue(ev.value, ev.unit) : mdText(ev.value, 80);
+      const value = mdText(evidenceValueText(ev), 80) || "—";
       const limit = isNum(ev.threshold) ? formatValue(ev.threshold, ev.unit) : "—";
-      out.push(`| ${mdText(ev.label, 120)} | ${value} | ${limit} | ${ev.weight.toFixed(2)} |`);
+      out.push(`| ${mdText(ev.label, 200)} | ${mdText(evidenceKindLabel(ev), 40)} | ${value} | ${limit} |`);
     }
     out.push("");
   }
@@ -76,10 +76,11 @@ export function insightMarkdown(entry, ctx = {}) {
   if (m.interactionType) facts.push(`- **Interaction:** ${mdText(m.interactionType, 80)}`);
   if (m.rootComponent) facts.push(`- **Root component:** ${mdCode(m.rootComponent, 120)}`);
   if (m.affectedComponents?.length) facts.push(`- **Components:** ${m.affectedComponents.slice(0, 12).map((c) => mdCode(c, 80)).join(", ")}${m.affectedComponents.length > 12 ? ` (+${m.affectedComponents.length - 12})` : ""}`);
+  if (isNum(m.keystrokeCount)) facts.push(`- **Keystrokes:** ${formatCount(m.keystrokeCount)}`);
   if (isNum(m.renderCount)) facts.push(`- **Renders:** ${formatCount(m.renderCount)}`);
   if (isNum(m.timeWindowStart)) facts.push(`- **Window:** ${formatMs((m.timeWindowEnd ?? m.timeWindowStart) - m.timeWindowStart)} at ${formatMs(m.timeWindowStart)} after page start`);
   if (entry.occurrences > 1) facts.push(`- **Seen:** ${entry.occurrences}×`);
-  out.push(...facts, ...contextLines(ctx), "", "_Reported with Perf Intelligence DevTools._");
+  out.push(...facts, ...contextLines(ctx), "", "_Reported with performance-engine DevTools._");
   return out.join("\n");
 }
 
@@ -107,17 +108,17 @@ export function sessionMarkdown(snapshot, ctx = {}) {
   out.push("");
   const failing = (sum.budgets || []).filter((b) => b.status === "fail" || b.status === "warn");
   if (failing.length) {
-    out.push("**Budgets over limit:**");
-    for (const b of failing) out.push(`- ${mdText(b.label, 80)}: ${formatValue(b.actual, b.unit)} / ${formatValue(b.limit, b.unit)} (${b.status})`);
+    out.push("**Budgets over or close to the limit:**");
+    for (const b of failing) out.push(`- ${mdText(b.label, 80)}: ${formatValue(b.actual, b.unit)} / ${formatValue(b.limit, b.unit)} (${b.status === "fail" ? "over" : "close"})`);
     out.push("");
   }
   const order = { critical: 0, high: 1, medium: 2, low: 3 };
   const top = snapshot.insights.slice().sort((a, b) => order[a.severity] - order[b.severity] || b.impact.estimatedDelayMs - a.impact.estimatedDelayMs).slice(0, ctx.maxInsights ?? 10);
   if (top.length) {
     out.push("**Top insights:**");
-    for (const i of top) out.push(`- **${capitalize(i.severity)}** ${mdText(humanizeIssueType(i.issueType), 80)}: ${mdCode(i.source, 120)} (${formatMs(i.impact.estimatedDelayMs)})${i.possibleFix ? `. Fix: ${mdText(i.possibleFix, 240)}` : ""}`);
+    for (const i of top) out.push(`- **${capitalize(i.severity)}** ${mdText(humanizeIssueType(i.issueType), 80)}: ${mdCode(i.source, 120)} (${insightFigures(i).join(", ")})${i.possibleFix ? `. Fix: ${mdText(i.possibleFix, 240)}` : ""}`);
     out.push("");
   }
-  out.push("_Reported with Perf Intelligence DevTools._");
+  out.push("_Reported with performance-engine DevTools._");
   return out.join("\n");
 }

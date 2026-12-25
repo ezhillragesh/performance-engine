@@ -22,7 +22,7 @@
 
   function later(fn, ms) { setTimeout(fn, ms || 120); }
   function status() {
-    var engine = mode === "app" ? { mode: "app", engineVersion: "0.4.0", react: true, sessionId: "s1" } : mode === "injected" ? { mode: "injected", engineVersion: "0.4.0", react: false, sessionId: "s2" } : null;
+    var engine = mode === "app" ? { mode: "app", engineVersion: "0.5.0", react: true, sessionId: "s1" } : mode === "injected" ? { mode: "injected", engineVersion: "0.5.0", react: false, sessionId: "s2" } : null;
     return {
       type: "POPUP_STATUS",
       tabId: 7,
@@ -39,7 +39,7 @@
     runtime: {
       id: "preview",
       lastError: undefined,
-      getManifest: function () { return { version: "0.4.0" }; },
+      getManifest: function () { return { version: "0.5.0" }; },
       sendMessage: function (msg, cb) {
         later(function () {
           if (msg.type === "POPUP_STATUS_REQUEST") return cb(status());

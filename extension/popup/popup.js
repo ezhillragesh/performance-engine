@@ -183,21 +183,19 @@
   // ── Rendering ──
 
   function modeRow(dotClass, label, body) {
-    return h("div", { class: "pp-status" }, h("div", { class: "pp-mode" }, h("span", { class: "mode-dot " + dotClass, "aria-hidden": "true" }), h("span", { text: label })), body ? h("p", { class: "caption", text: body }) : null);
+    return h("div", { class: "pp-group" }, h("div", { class: "pp-mode" }, h("span", { class: "dot " + dotClass, "aria-hidden": "true" }), h("span", { text: label })), body ? h("p", { class: "caption", text: body }) : null);
   }
 
   function statsRow(snap) {
     if (!snap) return null;
     var c = snap.insightCounts || {};
-    var sev = ["critical", "high", "medium", "low"].map(function (k) {
-      return h("span", { class: "pp-sev sev-" + k, title: (c[k] || 0) + " " + k, "aria-label": (c[k] || 0) + " " + k }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { class: "num", "aria-hidden": "true", text: String(c[k] || 0) }));
-    });
+    var worst = ["critical", "high", "medium", "low"].filter(function (k) { return c[k]; })[0];
     return h(
-      "div",
-      { class: "pp-stats" },
-      h("span", { class: "pp-score num", title: "Health score", text: snap.score === null ? "—" : String(snap.score) }),
-      h("span", { class: "caption", text: snap.insights + " insight" + (snap.insights === 1 ? "" : "s") }),
-      sev,
+      "p",
+      { class: "pp-stats num" },
+      h("span", null, h("strong", { text: String(snap.insights) }), " insight" + (snap.insights === 1 ? "" : "s")),
+      worst ? h("span", { class: "sev sev-" + worst }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { text: c[worst] + " " + worst })) : null,
+      h("span", null, "Score ", h("strong", { text: snap.score === null ? "—" : String(snap.score) })),
     );
   }
 
@@ -211,11 +209,11 @@
     var out = [];
     if (inj && inj.enabled) {
       if (eng && eng.mode === "app") out.push(h("p", { class: "caption", text: "Injection is enabled here, but the page's own engine took over (an app engine always wins)." }));
-      else if (!eng) out.push(h("div", { class: "pp-actions" }, h("button", { type: "button", class: "btn btn-accent", onClick: reloadTab, text: "Reload to start the engine" })));
+      else if (!eng) out.push(h("div", { class: "actions" }, h("button", { type: "button", class: "btn btn-primary", onClick: reloadTab, text: "Reload to start the engine" })));
       out.push(
         h(
           "div",
-          { class: "pp-actions" },
+          { class: "actions" },
           h("button", { type: "button", class: "btn btn-danger", disabled: !!busy, onClick: function () { disable(removeAccess); }, text: busy === "disable" ? "Disabling…" : "Disable on this site" }),
           h(
             "label",
@@ -231,11 +229,11 @@
       out.push(
         h(
           "div",
-          { class: "pp-actions" },
-          h("button", { type: "button", class: "btn btn-accent", disabled: !!busy, onClick: enable, text: busy === "enable" ? "Enabling…" : "Enable on this site" }),
+          { class: "actions" },
+          h("button", { type: "button", class: "btn btn-primary", disabled: !!busy, onClick: enable, text: busy === "enable" ? "Enabling…" : "Enable on this site" }),
           inj && inj.granted ? h("button", { type: "button", class: "btn", disabled: !!busy, onClick: function () { disable(true); }, text: "Remove site access" }) : null,
         ),
-        h("p", { class: "caption", text: "Asks Chrome for access to this site only, injects the engine at page start and reloads the tab. Nothing leaves your browser." }),
+        h("p", { class: "caption", text: "Asks Chrome for access to this site only, injects the engine at page start and reloads the tab. The extension sends nothing to a server." }),
       );
     }
     return out;
@@ -243,40 +241,42 @@
 
   function render() {
     var kids = [
-      h("header", { class: "pp-head" }, h("img", { src: "../icons/icon32.png", alt: "" }), h("h1", { text: "Perf Intelligence" }), h("span", { class: "caption", text: "v" + chrome.runtime.getManifest().version })),
+      h("header", { class: "pp-head" }, h("img", { src: "../icons/icon32.png", alt: "" }), h("h1", { text: "performance-engine DevTools" }), h("span", { class: "caption", text: "v" + chrome.runtime.getManifest().version })),
     ];
     if (!tab) {
       kids.push(modeRow("mode-none", "Loading…"));
     } else if (!page) {
       kids.push(
         modeRow("mode-blocked", "Can't reach this page", "Browser pages (chrome://, the Chrome Web Store, other extensions) can't be inspected. On a regular website, reload the tab: pages opened before the extension was installed or updated need a reload."),
-        h("div", { class: "pp-actions" }, h("button", { type: "button", class: "btn", onClick: reloadTab, text: "Reload page" })),
+        h("div", { class: "actions" }, h("button", { type: "button", class: "btn", onClick: reloadTab, text: "Reload page" })),
       );
     } else if (!isWebOrigin(page.origin) || isRestricted(page.origin) || (status && status.restricted)) {
-      kids.push(siteRow(page.origin || "This page"), modeRow("mode-blocked", "Not available on this page", "Chrome doesn't let extensions run on this page. Open a regular http(s) website."));
+      kids.push(h("div", { class: "pp-group" }, siteRow(page.origin || "This page"), modeRow("mode-blocked", "Not available on this page", "Chrome doesn't let extensions run on this page. Open a regular http(s) website.")));
     } else {
       var eng = status && status.engine;
       var inj = status && status.injection;
-      kids.push(siteRow(page.origin));
       if (!status) kids.push(modeRow("mode-none", "Checking…"));
-      else if (eng && eng.mode === "app") kids.push(modeRow("mode-app", "App engine", "This page bundles the perf engine " + eng.engineVersion + (eng.react ? " · React detected" : "") + ". Full data in DevTools."));
-      else if (eng) kids.push(modeRow("mode-injected", "Injected engine", "The extension runs engine " + eng.engineVersion + " on this site" + (eng.react ? " · React detected" : "") + "."));
+      else if (eng && eng.mode === "app") kids.push(modeRow("mode-app", "App engine", "This page bundles performance-engine " + eng.engineVersion + (eng.react ? ", React detected" : "") + ". Full data in DevTools."));
+      else if (eng) kids.push(modeRow("mode-injected", "Injected engine", "The extension runs engine " + eng.engineVersion + " on this site" + (eng.react ? ", React detected" : "") + "."));
       else if (inj && inj.enabled) kids.push(modeRow("mode-injected", "Injection enabled", "The engine starts on the next page load."));
-      else kids.push(modeRow("mode-devtools", "No engine on this page", "DevTools-only data still works: network, long tasks, interactions, Web Vitals, accessibility. Enable the engine for causal traces and React renders."));
-      kids.push(statsRow(status && status.snapshot));
-      if (status) kids.push.apply(kids, actions());
+      else kids.push(modeRow("mode-devtools", "No engine on this page", "DevTools-only data still works: network, long tasks, interactions, Web Vitals, accessibility. Enable the engine for traces and React renders."));
+      // Site, engine and its numbers are one group.
+      var group = kids[kids.length - 1];
+      var stats = statsRow(status && status.snapshot);
+      group.insertBefore(siteRow(page.origin), group.firstChild);
+      if (stats) group.appendChild(stats);
+      if (status) kids.push(h("div", { class: "pp-group" }, actions()));
     }
-    if (message) kids.push(h("p", { class: "pp-msg tone-" + (message.tone || "info"), role: message.tone === "error" ? "alert" : "status", text: message.text }));
+    if (message) kids.push(h("p", { class: "note tone-" + (message.tone === "error" ? "bad" : message.tone), role: message.tone === "error" ? "alert" : "status", text: message.text }));
     kids.push(
-      h("p", { class: "pp-hint" }, "Open DevTools (", h("kbd", { text: devtoolsShortcut() }), ") and pick the ", h("strong", { text: "Perf Intelligence" }), " tab for insights, traces, timeline and the accessibility audit."),
+      h("p", { class: "pp-hint" }, "Press ", h("kbd", { text: devtoolsShortcut() }), " to open DevTools, then pick the ", h("strong", { text: "performance-engine" }), " tab for insights, traces, the timeline and the accessibility audit."),
       h(
         "footer",
         { class: "pp-foot" },
         h("a", { href: GUIDE, target: "_blank", rel: "noopener", text: "Guide" }),
-        h("span", { text: "·" }),
         h("a", { href: PRIVACY, target: "_blank", rel: "noopener", text: "Privacy" }),
         h("span", { class: "spacer" }),
-        h("span", { text: "All data stays in your browser" }),
+        h("span", { text: "Data stays in your browser" }),
       ),
     );
     while (root.firstChild) root.removeChild(root.firstChild);

@@ -28,18 +28,18 @@ const INJECTION_ERRORS = {
 // View registry: one row per tab. Tabs, panels, keyboard shortcuts (1–9) and dirty tracking are
 // all derived from this list, so adding a view is one import + one row here.
 const VIEWS = [
-  { id: "overview", label: "Overview", icon: "overview", create: createOverviewView },
-  { id: "insights", label: "Insights", icon: "lightbulb", create: createInsightsView },
-  { id: "timeline", label: "Timeline", icon: "timeline", create: createTimelineView },
-  { id: "traces", label: "Traces", icon: "waterfall", create: createTracesView },
-  { id: "components", label: "Components", icon: "cube", create: createComponentsView },
-  { id: "network", label: "Network", icon: "globe", create: createNetworkView },
+  { id: "overview", label: "Overview", create: createOverviewView },
+  { id: "insights", label: "Insights", create: createInsightsView },
+  { id: "timeline", label: "Timeline", create: createTimelineView },
+  { id: "traces", label: "Traces", create: createTracesView },
+  { id: "components", label: "Components", create: createComponentsView },
+  { id: "network", label: "Network", create: createNetworkView },
   // Runs its own audit in the inspected page (inspectedWindow.eval), so it works in every mode.
-  { id: "accessibility", label: "Accessibility", icon: "check", create: createAccessibilityView },
+  { id: "accessibility", label: "Accessibility", create: createAccessibilityView },
 ];
 
 const STATUS_TEXT = {
-  waiting: "Waiting for engine…",
+  waiting: "Looking for engine",
   connected: "Connected",
   recording: "Recording",
   paused: "Paused",
@@ -183,10 +183,10 @@ function boot() {
     let message = inj.message;
     const granted = p.granted === true;
     if (typeof p.error === "string" && p.error) message = { tone: "error", text: INJECTION_ERRORS[p.error] || p.error.slice(0, 300) };
-    else if (inj.pending === "enable") message = enabled ? { tone: "good", text: "Enabled — the page reloads with the injected engine." } : { tone: "error", text: "The extension couldn't enable injection on this site." };
+    else if (inj.pending === "enable") message = enabled ? { tone: "good", text: "Enabled. The page reloads with the injected engine." } : { tone: "error", text: "The extension couldn't enable injection on this site." };
     else if (inj.pending === "disable") {
       if (enabled) message = { tone: "error", text: "The extension couldn't disable injection on this site." };
-      else if (inj.enabled) message = { tone: "good", text: granted ? "Disabled — the page reloads without the engine." : "Disabled and site access removed — the page reloads without the engine." };
+      else if (inj.enabled) message = { tone: "good", text: granted ? "Disabled. The page reloads without the engine." : "Disabled and site access removed. The page reloads without the engine." };
       else message = { tone: "good", text: granted ? "Injection is off for this site." : "Site access removed." };
     }
     store.setInjection({ enabled, granted, known: true, pending: null, message });
@@ -205,7 +205,7 @@ function boot() {
       pending: null,
       message: {
         tone: "error",
-        text: `Chrome didn't show the site-access prompt from DevTools${detail ? ` (${String(detail).slice(0, 120)})` : ""}. Click the Perf Intelligence button in Chrome's toolbar (Extensions menu) and choose Enable on this site; this panel follows automatically.`,
+        text: `Chrome didn't show the site-access prompt from DevTools${detail ? ` (${String(detail).slice(0, 120)})` : ""}. Click the performance-engine DevTools button in Chrome's toolbar (Extensions menu) and choose Enable on this site; this panel follows automatically.`,
       },
     });
   }
@@ -316,7 +316,7 @@ function boot() {
             store.setInjection({ pending: null, granted: true, message: { tone: "error", text: "Access granted, but the extension background is disconnected. Try again in a moment." } });
             return;
           }
-          store.setInjection({ granted: true, message: { tone: "info", text: "Access granted — injecting the engine and reloading the page…" } });
+          store.setInjection({ granted: true, message: { tone: "info", text: "Access granted. Injecting the engine and reloading the page…" } });
           awaitInjectionReply("enable");
         },
         (err) => permissionBlocked(err?.message || err),
@@ -420,9 +420,9 @@ function boot() {
 
   const statusDot = h("span", { class: "status-dot", "aria-hidden": "true" });
   const statusText = h("span", { class: "status-text" });
-  const modeBadge = h("button", { type: "button", class: "mode-badge", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: (e) => siteAccess.openSettings(e.currentTarget) });
+  const modeBadge = h("button", { type: "button", class: "btn mode-badge", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: (e) => siteAccess.openSettings(e.currentTarget) });
   const pageTitle = h("span", { class: "page-title ellipsis" });
-  const pageMeta = h("span", { class: "page-meta caption ellipsis" });
+  const pageMeta = h("span", { class: "page-meta ellipsis" });
 
   const tabs = VIEWS.map((v, i) =>
     h(
@@ -431,16 +431,26 @@ function boot() {
         type: "button",
         role: "tab",
         id: `tab-${v.id}`,
-        class: "segment",
+        class: "tab",
         "aria-controls": `view-${v.id}`,
         title: `${v.label} (${i + 1})`,
         onClick: () => store.setView(v.id),
       },
-      icon(v.icon, 14),
-      h("span", { class: "segment-label", text: v.label }),
+      v.label,
     ),
   );
-  const tablist = h("nav", { class: "segmented seg-views", role: "tablist", "aria-label": "Views" }, tabs);
+  const tablist = h("div", { class: "tabs", role: "tablist", "aria-label": "Views" }, tabs);
+  // Fades the edge where more tabs are hidden, as the scrollbar is not shown.
+  const fadeTabs = () => {
+    const { scrollLeft, scrollWidth, clientWidth } = tablist;
+    tablist.classList.toggle("more-left", scrollLeft > 1);
+    tablist.classList.toggle("more-right", scrollLeft + clientWidth < scrollWidth - 1);
+  };
+  tablist.addEventListener("scroll", fadeTabs, { passive: true });
+  new ResizeObserver(() => {
+    tabs.find((t) => t.getAttribute("aria-selected") === "true")?.scrollIntoView({ block: "nearest", inline: "center" });
+    fadeTabs();
+  }).observe(tablist);
   tablist.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     const idx = VIEWS.findIndex((v) => v.id === store.state.view);
@@ -450,7 +460,7 @@ function boot() {
     e.preventDefault();
   });
 
-  const recordBtn = h("button", { type: "button", class: "pill-toggle record-toggle", onClick: toggleRecording });
+  const recordBtn = h("button", { type: "button", class: "btn record-btn", onClick: toggleRecording });
   const clearBtn = h("button", { type: "button", class: "icon-btn", title: "Clear recorded data", "aria-label": "Clear", onClick: clearAll }, icon("trash"));
   const exportBtn = h("button", { type: "button", class: "icon-btn", title: "Export JSON bundle", "aria-label": "Export", onClick: exportBundle }, icon("export"));
   const fileInput = h("input", { type: "file", accept: "application/json,.json", hidden: true, onChange: (e) => importFile(e.target.files?.[0]) });
@@ -461,15 +471,11 @@ function boot() {
   const header = h(
     "header",
     { class: "toolbar" },
-    h(
-      "div",
-      { class: "tb-left" },
-      h("div", { class: "status", role: "status", "aria-live": "polite" }, statusDot, statusText),
-      modeBadge,
-      h("div", { class: "page" }, pageTitle, pageMeta),
-    ),
+    h("div", { class: "status", role: "status", "aria-live": "polite" }, statusDot, statusText),
+    modeBadge,
+    h("div", { class: "page" }, pageTitle, pageMeta),
+    h("div", { class: "tb-actions" }, recordBtn, clearBtn, exportBtn, importBtn, budgetsBtn, helpBtn, fileInput),
     tablist,
-    h("div", { class: "tb-right" }, recordBtn, h("span", { class: "tb-sep", "aria-hidden": "true" }), clearBtn, exportBtn, importBtn, budgetsBtn, helpBtn, fileInput),
   );
   const banner = h("div", { class: "banner-host" });
   const viewInstances = Object.fromEntries(VIEWS.map((v) => [v.id, v.create(ctx)]));
@@ -488,6 +494,8 @@ function boot() {
 
   const dirty = new Set(VIEWS.map((v) => v.id));
 
+  let shownTab = "";
+
   function renderChrome() {
     const st = store.state;
     const data = store.data;
@@ -498,7 +506,7 @@ function boot() {
     const page = st.imported ? null : st.page;
     const limited = store.limited;
     const url = hello?.url || page?.href || "";
-    const title = hello?.title || page?.title || (url ? shortUrl(url) : st.imported ? data.fileName : "Perf Intelligence");
+    const title = hello?.title || page?.title || (url ? shortUrl(url) : st.imported ? data.fileName : "performance-engine");
     setText(pageTitle, title);
     pageTitle.title = url || title;
     const meta = [];
@@ -509,8 +517,8 @@ function boot() {
     const sid = hello?.sessionId || data.snapshot?.sessionId;
     if (sid && !limited) meta.push(`session ${shortId(sid, 6)}`);
     if (data.legacy) meta.push("v1 protocol");
-    setText(pageMeta, meta.join(" · "));
-    pageMeta.title = meta.join(" · ");
+    setText(pageMeta, meta.join(", "));
+    pageMeta.title = meta.join(", ");
 
     for (const v of VIEWS) {
       const tab = document.getElementById(`tab-${v.id}`);
@@ -518,27 +526,32 @@ function boot() {
       tab.setAttribute("aria-selected", on ? "true" : "false");
       tab.tabIndex = on ? 0 : -1;
       viewInstances[v.id].el.hidden = !on;
+      if (on && shownTab !== v.id) {
+        shownTab = v.id;
+        tab.scrollIntoView({ block: "nearest", inline: "center" }); // narrow panels scroll the tabs
+      }
     }
 
     const mode = store.mode;
     const modeMeta = MODE_META[mode];
     modeBadge.hidden = !modeMeta || !!st.imported;
     if (modeMeta) {
-      modeBadge.className = `mode-badge mode-${mode}`;
+      
       modeBadge.title = modeMeta.tip;
       modeBadge.setAttribute("aria-label", `${modeMeta.label}. Site settings`);
       if (modeBadge.dataset.mode !== mode) {
         modeBadge.dataset.mode = mode;
-        replaceChildren(modeBadge, h("span", { class: "mode-dot", "aria-hidden": "true" }), h("span", { class: "mode-label", text: modeMeta.label }), icon("chevronDown", 10));
+        replaceChildren(modeBadge, h("span", { class: `dot mode-${mode}`, "aria-hidden": "true" }), h("span", { text: modeMeta.label }), icon("chevronDown", 12));
       }
     }
 
     const devtoolsOnly = mode === "devtools";
     const paused = devtoolsOnly ? layer.paused : !!store.state.live.snapshot?.paused;
     const live = !st.imported && (st.status === "recording" || st.status === "connected" || st.status === "paused");
-    replaceChildren(recordBtn, icon(paused ? "record" : "pause", 14), h("span", { text: paused ? "Record" : "Pause" }));
-    recordBtn.classList.toggle("is-paused", paused);
-    recordBtn.setAttribute("aria-pressed", paused ? "false" : "true");
+    if (recordBtn.dataset.paused !== String(paused)) {
+      recordBtn.dataset.paused = String(paused);
+      replaceChildren(recordBtn, icon(paused ? "record" : "pause", 14), h("span", { text: paused ? "Record" : "Pause" }));
+    }
     recordBtn.title = paused ? "Resume recording (Space)" : "Pause recording (Space)";
     recordBtn.disabled = !live;
     clearBtn.disabled = !!st.imported || !(devtoolsOnly ? store.state.passive.snapshot : store.state.live.snapshot);
@@ -552,19 +565,19 @@ function boot() {
     const st = store.state;
     let content = null;
     if (st.status === "invalidated") {
-      content = h("div", { class: "banner banner-warn", role: "alert" }, icon("warning", 14), h("span", { text: "Extension was updated — close and reopen DevTools to reconnect." }));
+      content = h("div", { class: "banner", role: "alert" }, icon("warning", 14), h("span", { text: "The extension was updated. Close and reopen DevTools to reconnect." }));
     } else if (st.imported) {
       const d = st.imported;
       content = h(
         "div",
-        { class: "banner banner-info" },
+        { class: "banner" },
         icon("import", 14),
-        ellipsis(`Viewing imported bundle ${d.fileName || ""}${d.exportedAt ? ` · exported ${formatClock(d.exportedAt)}` : ""} (read-only)`),
+        ellipsis(`Imported bundle ${d.fileName || ""}${d.exportedAt ? `, exported ${formatClock(d.exportedAt)}` : ""} (read-only)`),
         h("span", { class: "spacer" }),
-        h("button", { type: "button", class: "btn btn-small", onClick: () => store.clearImported(), text: "Return to live" }),
+        h("button", { type: "button", class: "btn", onClick: () => store.clearImported(), text: "Return to live" }),
       );
     } else if (st.notice) {
-      content = h("div", { class: `banner banner-${st.notice.tone || "info"}`, role: "status" }, icon(st.notice.tone === "error" ? "warning" : "info", 14), ellipsis(st.notice.text), h("span", { class: "spacer" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Dismiss", onClick: () => store.update((s) => (s.notice = null), "status") }, icon("close", 12)));
+      content = h("div", { class: ["banner", st.notice.tone === "error" ? "tone-bad" : ""], role: "status" }, icon(st.notice.tone === "error" ? "warning" : "info", 14), ellipsis(st.notice.text), h("span", { class: "spacer" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Dismiss", onClick: () => store.update((s) => (s.notice = null), "status") }, icon("close", 14)));
     } else {
       content = siteAccess.limitedBanner();
     }
@@ -655,7 +668,7 @@ function boot() {
       /* keep default */
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    downloadJson(`perf-engine-${host.replace(/[^\w.-]/g, "_")}-${stamp}.json`, bundle);
+    downloadJson(`performance-engine-${host.replace(/[^\w.-]/g, "_")}-${stamp}.json`, bundle);
   }
 
   async function importFile(file) {
@@ -665,11 +678,11 @@ function boot() {
     if (file.size > MAX_IMPORT_BYTES) return fail(`${file.name} is too large to import (max 25 MB).`);
     try {
       const bundle = validateBundle(JSON.parse(await file.text()));
-      if (!bundle) return fail(`${file.name} is not a Perf Intelligence export.`);
+      if (!bundle) return fail(`${file.name} is not a performance-engine DevTools export.`);
       store.state.notice = null;
       store.setImported(bundle, file.name.slice(0, 120));
     } catch {
-      fail(`Could not read ${file.name} — invalid JSON.`);
+      fail(`Could not read ${file.name}: it is not valid JSON.`);
     }
   }
 
@@ -731,12 +744,12 @@ function statusEmpty(store) {
   const st = store.state.status;
   if (st === "invalidated") return emptyState({ iconName: "warning", title: "Extension was updated", body: "Close and reopen DevTools to reconnect." });
   if (store.mode === "devtools") {
-    return h("div", { class: "empty", role: "status" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "empty-title", text: "Collecting DevTools data…" }), h("p", { class: "empty-body", text: "No engine on this page — reading network, long tasks, interactions and Web Vitals from DevTools." }));
+    return h("div", { class: "empty", role: "status" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "empty-title", text: "Collecting DevTools data…" }), h("p", { class: "empty-body", text: "No engine on this page. Reading network, long tasks, interactions and Web Vitals from DevTools." }));
   }
   if (st === "disconnected") return emptyState({ iconName: "refresh", title: "Disconnected", body: "Reconnecting to the extension…" });
-  if (st === "navigated") return emptyState({ iconName: "refresh", title: "Page navigated — waiting for engine", body: "Data from the previous page was cleared." });
+  if (st === "navigated") return emptyState({ iconName: "refresh", title: "Page navigated, waiting for the engine", body: "Data from the previous page was cleared." });
   if (st === "connected" || st === "recording" || st === "paused") return emptyState({ iconName: "bolt", title: "Engine connected", body: "Waiting for the first snapshot…" });
-  return h("div", { class: "empty", role: "status" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "empty-title", text: "Waiting for engine…" }), h("p", { class: "empty-body", text: "Looking for a perf engine on the inspected page. Without one, the panel switches to DevTools-only data." }));
+  return h("div", { class: "empty", role: "status" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "empty-title", text: "Looking for the engine" }), h("p", { class: "empty-body", text: "Looking for the engine on the inspected page. Without one, the panel switches to DevTools-only data." }));
 }
 
 boot();

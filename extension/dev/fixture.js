@@ -18,8 +18,16 @@
     wastedRenderPct: 30,
   };
 
-  function rand(a, b) { return a + Math.random() * (b - a); }
-  function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  // Seeded, so two loads of the preview show the same session (?seed= picks another one).
+  var state = Number(new URLSearchParams(location.search).get("seed")) || 7;
+  function random() {
+    state = (state + 0x6d2b79f5) | 0;
+    var t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  function rand(a, b) { return a + random() * (b - a); }
+  function pick(arr) { return arr[Math.floor(random() * arr.length)]; }
   function round(n, d) { var m = Math.pow(10, d || 1); return Math.round(n * m) / m; }
 
   function create() {
@@ -45,13 +53,13 @@
     var TRIGGERS = [
       { eventType: "click", target: "button#search.primary", label: "Search" },
       { eventType: "click", target: "button.star", label: "Star message" },
-      { eventType: "keydown", target: "input#query", label: "Search messages" },
+      { eventType: "keydown", target: "input#q", label: "Search" },
       { eventType: "click", target: "input#sync[type=checkbox]", label: "Toggle sync" },
       { eventType: "click", target: "a.nav-item", label: "Inbox" },
     ];
     // v0.4 trackAction()/startAction() names for some triggers (TraceSummary.action).
     var ACTIONS = { "button#search.primary": "search-messages", "input#sync[type=checkbox]": "toggle-sync" };
-    var ENDPOINTS = ["/api/messages?q=perf", "/api/messages/star", "/api/search?q=re", "/api/sync", "/api/folders/inbox"];
+    var ENDPOINTS = ["/api/messages?q", "/api/messages/star", "/api/search?q", "/api/sync", "/api/folders/inbox"];
 
     function makeTrace(start) {
       var trig = pick(TRIGGERS);
@@ -65,7 +73,7 @@
       var ui = push({ type: "ui", eventId: id("ui"), traceId: traceId, timestamp: t, eventType: trig.eventType, target: trig.target, label: trig.label, domTimestamp: t - rand(1, 12), startsTrace: true });
       ids.push(ui.eventId);
 
-      var heavy = Math.random() < 0.45;
+      var heavy = random() < 0.45;
       var ltDur = heavy ? rand(90, 320) : rand(52, 110);
       var latency = ltDur + rand(20, 90);
       var inter = push({
@@ -78,15 +86,15 @@
 
       var lt = push({
         type: "longtask", eventId: id("lt"), traceId: traceId, timestamp: t + 2, duration: round(ltDur), blockingDuration: round(Math.max(0, ltDur - 50)), api: "long-animation-frame",
-        scripts: [{ invoker: trig.target.toUpperCase().split(".")[0] + ".on" + trig.eventType, sourceURL: "/src/App.tsx", sourceFunctionName: "handle" + trig.label.replace(/\s/g, ""), duration: round(ltDur * 0.9) }],
+        scripts: [{ invoker: trig.target.toUpperCase().split(".")[0] + ".on" + trig.eventType, sourceURL: "/src/App.tsx", sourceFunctionName: "handle" + trig.label.replace(/\s/g, ""), duration: round(ltDur * 0.75) }],
       });
       ids.push(lt.eventId);
-      spans.push({ id: traceId + ":lt", kind: "longtask", label: "Handler " + lt.scripts[0].invoker, start: lt.timestamp, end: lt.timestamp + lt.duration, parentId: spInt.id, eventId: lt.eventId });
+      spans.push({ id: traceId + ":lt", kind: "longtask", label: "Long task " + Math.round(ltDur) + "ms", start: lt.timestamp, end: lt.timestamp + lt.duration, parentId: spInt.id, eventId: lt.eventId });
 
       // Synchronous commit inside the handler (optimistic UI).
       commit += 1;
       var c1Start = t + 4 + ltDur * 0.6;
-      var spC1 = { id: traceId + ":c1", kind: "commit", label: "Commit #" + commit, start: c1Start, end: c1Start + 6, parentId: traceId + ":lt" };
+      var spC1 = { id: traceId + ":c1", kind: "commit", label: "Commit (3 renders)", start: c1Start, end: c1Start + 6, parentId: traceId + ":lt" };
       spans.push(spC1);
       [["SearchBar", 1.2, false], ["MessageList", 6, false], ["Header", 0.8, true]].forEach(function (r) {
         var ev = push({ type: "render", eventId: id("r"), traceId: traceId, timestamp: c1Start + rand(0, 3), componentName: r[0], durationMs: round(r[1] * rand(0.6, 1.4), 2), phase: "update", source: "react-profiler", commitId: commit, wasted: r[2], changedProps: r[2] ? [] : ["query"], stateChanged: !r[2] });
@@ -98,14 +106,14 @@
 
       // Network request fired by the handler.
       var netStart = lt.timestamp + ltDur * 0.3;
-      var failed = Math.random() < 0.12;
+      var failed = random() < 0.12;
       var netDur = failed ? rand(300, 1400) : rand(90, heavy ? 1300 : 500);
       var status = failed ? pick([500, 503, 0, 404]) : 200;
       var url = pick(ENDPOINTS);
       var net = push({
         type: "network", eventId: id("net"), traceId: traceId, timestamp: netStart, url: url, method: url.indexOf("star") >= 0 ? "POST" : "GET",
         duration: round(netDur), endTime: netStart + netDur, status: status, fromCache: false, responseSize: status === 200 ? Math.round(rand(800, 64000)) : undefined,
-        initiator: "fetch", error: status === 0 ? "Failed to fetch" : undefined,
+        initiator: "fetch", error: status === 0 ? "network error" : undefined, responseStart: status === 0 ? undefined : netStart + netDur * 0.8,
       });
       ids.push(net.eventId);
       spans.push({ id: traceId + ":net", kind: "network", label: net.method + " " + url, start: netStart, end: netStart + netDur, parentId: spInt.id, eventId: net.eventId, detail: "HTTP " + (status || "ERR") });
@@ -113,7 +121,7 @@
       // Response commit: list re-render burst.
       commit += 1;
       var c2Start = netStart + netDur + 3;
-      var spC2 = { id: traceId + ":c2", kind: "commit", label: "Commit #" + commit, start: c2Start, end: c2Start + 20, parentId: traceId + ":net" };
+      var spC2 = { id: traceId + ":c2", kind: "commit", label: "Commit", start: c2Start, end: c2Start + 20, parentId: traceId + ":net" };
       spans.push(spC2);
       var rows = heavy ? Math.round(rand(18, 34)) : Math.round(rand(4, 12));
       var cursor = c2Start;
@@ -124,11 +132,11 @@
       spans.push({ id: traceId + ":" + list.eventId, kind: "render", label: "MessageList", start: list.timestamp, end: list.timestamp + list.durationMs, parentId: spC2.id, eventId: list.eventId });
       for (var i = 0; i < rows; i++) {
         cursor += rand(0.2, 1.1);
-        var wasted = Math.random() < 0.4;
+        var wasted = random() < 0.4;
         var row = push({ type: "render", eventId: id("r"), traceId: traceId, timestamp: cursor, componentName: "MessageRow", instanceId: "row-" + i, durationMs: round(rand(0.3, 2.4), 2), phase: i > rows - 3 ? "mount" : "update", source: "react-profiler", commitId: commit, parentComponent: "MessageList", wasted: wasted, changedProps: wasted ? [] : ["message"] });
         ids.push(row.eventId);
         renderCount += 1;
-        if (i < 6) spans.push({ id: traceId + ":" + row.eventId, kind: "render", label: "MessageRow #" + i, start: row.timestamp, end: row.timestamp + row.durationMs, parentId: traceId + ":" + list.eventId, eventId: row.eventId });
+        if (i < 6) spans.push({ id: traceId + ":" + row.eventId, kind: "render", label: "MessageRow", start: row.timestamp, end: row.timestamp + row.durationMs, parentId: traceId + ":" + list.eventId, eventId: row.eventId });
       }
       components.MessageRow = 1;
       var side = push({ type: "render", eventId: id("r"), traceId: traceId, timestamp: cursor + 1, componentName: "Sidebar", durationMs: round(rand(1, 4), 2), phase: "update", source: "react-profiler", commitId: commit, wasted: true, changedProps: [] });
@@ -137,6 +145,7 @@
       components.Sidebar = 1;
       spans.push({ id: traceId + ":" + side.eventId, kind: "render", label: "Sidebar", start: side.timestamp, end: side.timestamp + side.durationMs, parentId: spC2.id, eventId: side.eventId });
       spC2.end = cursor + 6;
+      spC2.label = "Commit (" + (rows + 2) + " renders)";
 
       var end = Math.max(spC2.end, spInt.end);
       var trace = {
@@ -157,9 +166,9 @@
       commit += 1;
       push({ type: "render", eventId: id("r"), timestamp: t, componentName: "Clock", durationMs: round(rand(0.2, 0.8), 2), phase: "update", source: "react-profiler", commitId: commit, stateChanged: true, changedProps: [] });
       push({ type: "render", eventId: id("r"), timestamp: t + 0.6, componentName: "Sidebar", durationMs: round(rand(1, 3), 2), phase: "update", source: "react-profiler", commitId: commit, wasted: true, changedProps: [] });
-      if (Math.random() < 0.25) {
+      if (random() < 0.25) {
         var d = rand(40, 180);
-        push({ type: "network", eventId: id("net"), timestamp: t + 2, url: "/api/poll", method: "GET", duration: round(d), endTime: t + 2 + d, status: 200, fromCache: Math.random() < 0.3, responseSize: 312, initiator: "xhr" });
+        push({ type: "network", eventId: id("net"), timestamp: t + 2, url: "/api/poll", method: "GET", duration: round(d), endTime: t + 2 + d, status: 200, fromCache: random() < 0.3, responseSize: 312, initiator: "xhr" });
       }
     }
 
@@ -176,7 +185,7 @@
       var t = now() - 45000;
       while (t < now() - 1500) {
         background(t);
-        if (t - lastTraceAt > 3500 && Math.random() < 0.5) {
+        if (t - lastTraceAt > 3500 && random() < 0.5) {
           makeTrace(t + 100);
           lastTraceAt = t;
         }
@@ -189,7 +198,7 @@
       if (paused) return false;
       var t = now() - 1400;
       background(t);
-      if (now() - lastTraceAt > 2500 && Math.random() < 0.55) {
+      if (now() - lastTraceAt > 2500 && random() < 0.55) {
         makeTrace(t - 50);
         lastTraceAt = now();
       }
@@ -205,127 +214,166 @@
       return null;
     }
 
+    // Wording, thresholds and evidence follow core/analyzer/rules, so the preview never shows a
+    // sentence the engine cannot produce.
     function insights() {
       traces.forEach(function (tr) { tr.insightIds = []; });
       var out = [];
-      function add(ins, trace) {
-        if (trace) {
-          ins.traceId = trace.traceId;
-          trace.insightIds.push(ins.id);
-          ins.metadata = Object.assign({ timeWindowStart: trace.start, timeWindowEnd: trace.end, traceId: trace.traceId, interactionType: trace.trigger.eventType, affectedComponents: trace.components }, ins.metadata || {});
+      function ms(n) { return Math.round(n) + "ms"; }
+      function byLatency(n) { return n >= 500 ? "critical" : n >= 200 ? "high" : n >= 100 ? "medium" : "low"; }
+      function byRatio(n) { return n >= 4 ? "critical" : n >= 2 ? "high" : n >= 1 ? "medium" : "low"; }
+      function trigger(tr) { return tr.trigger.eventType + ' on "' + tr.trigger.label + '" (' + tr.trigger.target + ")"; }
+      function attributed(tr, ids) { return { kind: "trace", label: "Causally attributed to " + tr.trigger.eventType + " on " + tr.trigger.target, value: "trace", eventIds: ids, weight: 0.5 }; }
+      function add(ins, tr) {
+        // Confidence is the noisy-OR of the evidence weights, capped at 0.98.
+        ins.confidence = round(Math.min(0.98, 1 - ins.evidence.reduce(function (p, e) { return p * (1 - e.weight); }, 1)), 2);
+        ins.id = ins.issueType + "|" + ins.source + "|" + (tr ? tr.eventIds[0] : ins.evidence[0].eventIds && ins.evidence[0].eventIds[0] || "session");
+        if (tr) {
+          ins.traceId = tr.traceId;
+          tr.insightIds.push(ins.id);
+          ins.metadata = Object.assign({ timeWindowStart: tr.start, timeWindowEnd: tr.end, traceId: tr.traceId, interactionType: tr.trigger.eventType, affectedComponents: tr.components }, ins.metadata || {});
         }
         out.push(ins);
       }
+
       var slow = latestBy(function (t) { return t.latencyMs > budgets.interactionLatencyMs; });
       if (slow) {
+        var it = slow._inter;
         add({
-          id: "slow-interaction:" + slow.trigger.target, issueType: "slow-interaction", category: "interaction",
-          severity: slow.latencyMs > 400 ? "critical" : "high", source: slow.trigger.target,
-          message: "“" + slow.trigger.label + "” took " + Math.round(slow.latencyMs) + "ms from input to next paint.",
-          cause: "A " + Math.round(slow._lt.duration) + "ms long task in the " + slow.trigger.eventType + " handler blocked the main thread before the frame could be presented.",
-          possibleFix: "Split the handler: update the UI optimistically, then defer the expensive work with scheduler.yield() or startTransition.",
-          confidence: 0.88, impact: { estimatedDelayMs: Math.round(slow.latencyMs - budgets.interactionLatencyMs), renderCostMs: round(slow._list.durationMs) },
+          issueType: "slow-interaction", category: "interaction", severity: byLatency(it.duration), source: it.target,
+          message: it.name + " on " + it.target + " took " + ms(it.duration) + " to present the next frame (budget " + budgets.interactionLatencyMs + "ms).",
+          cause: "Event handlers ran for " + ms(it.processingMs) + ", re-rendering from MessageList (" + slow._lt.scripts[0].sourceFunctionName + ", " + ms(slow._lt.scripts[0].duration) + ").",
+          possibleFix: "Do less work synchronously in the handler: wrap non-urgent updates in startTransition, debounce, or memoize expensive renders in MessageList.",
+          impact: { estimatedDelayMs: Math.round(it.duration), renderCostMs: slow._list.durationMs },
           evidence: [
-            { kind: "measurement", label: "Interaction latency (Event Timing)", value: slow.latencyMs, unit: "ms", threshold: budgets.interactionLatencyMs, eventIds: [slow._inter.eventId], weight: 0.45 },
-            { kind: "correlation", label: "Long task overlaps the handler", value: slow._lt.duration, unit: "ms", threshold: budgets.longTaskMs, eventIds: [slow._lt.eventId], weight: 0.3 },
-            { kind: "measurement", label: "Processing time", value: slow._inter.processingMs, unit: "ms", eventIds: [slow._inter.eventId], weight: 0.13 },
+            { kind: "measurement", label: "Interaction latency (Event Timing)", value: it.duration, unit: "ms", threshold: budgets.interactionLatencyMs, eventIds: [it.eventId], weight: 0.6 },
+            { kind: "measurement", label: "Input delay", value: it.inputDelay, unit: "ms", eventIds: [it.eventId], weight: 0.02 },
+            { kind: "measurement", label: "Processing (event handlers)", value: it.processingMs, unit: "ms", eventIds: [it.eventId], weight: 0.1 },
+            { kind: "measurement", label: "Presentation delay", value: it.presentationDelay, unit: "ms", eventIds: [it.eventId], weight: 0.02 },
+            attributed(slow, [it.eventId]),
+            { kind: "correlation", label: "Overlapping long task: " + slow._lt.scripts[0].sourceFunctionName + ", " + ms(slow._lt.duration), value: 1, unit: "count", eventIds: [slow._lt.eventId], weight: 0.2 },
           ],
+          metadata: { rootComponent: "MessageList", dominantPhase: "processing", inputDelayMs: it.inputDelay, processingMs: it.processingMs, presentationDelayMs: it.presentationDelay },
         }, slow);
       }
+
       var lt = latestBy(function (t) { return t._lt.blockingDuration > 80; });
       if (lt) {
+        var sc = lt._lt.scripts[0];
         add({
-          id: "long-task:" + lt._lt.scripts[0].invoker, issueType: "long-task", category: "main-thread", severity: lt._lt.duration > 200 ? "high" : "medium",
-          source: lt._lt.scripts[0].invoker, message: "Main thread blocked for " + Math.round(lt._lt.duration) + "ms (" + Math.round(lt._lt.blockingDuration) + "ms blocking).",
-          cause: "Script " + lt._lt.scripts[0].sourceFunctionName + " in " + lt._lt.scripts[0].sourceURL + " ran without yielding.",
-          possibleFix: "Chunk the work or move it to a Web Worker.", confidence: 0.92, impact: { estimatedDelayMs: Math.round(lt._lt.blockingDuration) },
+          issueType: "long-task", category: "main-thread", severity: byLatency(lt._lt.duration), source: "main thread",
+          message: "1 long task during " + trigger(lt) + " blocked the main thread (longest " + ms(lt._lt.duration) + ", " + ms(lt._lt.blockingDuration) + " blocking).",
+          cause: "Most time went to: " + lt.trigger.eventType + " handler on " + lt.trigger.target + " (" + ms(sc.duration) + ").",
+          possibleFix: "Break the work into smaller chunks (scheduler.yield()/setTimeout), defer non-critical work, or move it to a Web Worker.",
+          impact: { estimatedDelayMs: lt._lt.blockingDuration },
           evidence: [
-            { kind: "measurement", label: "Long animation frame duration", value: lt._lt.duration, unit: "ms", threshold: budgets.longTaskMs, eventIds: [lt._lt.eventId], weight: 0.6 },
-            { kind: "heuristic", label: "Attributed script", value: lt._lt.scripts[0].invoker, eventIds: [lt._lt.eventId], weight: 0.32 },
+            { kind: "measurement", label: "Longest main-thread task", value: lt._lt.duration, unit: "ms", threshold: budgets.longTaskMs, eventIds: [lt._lt.eventId], weight: 0.6 },
+            { kind: "measurement", label: "Total blocking time", value: lt._lt.blockingDuration, unit: "ms", eventIds: [lt._lt.eventId], weight: 0.2 },
+            { kind: "heuristic", label: "Started while " + lt.trigger.eventType + " on " + lt.trigger.target + " was being handled (matched by time)", value: "time", eventIds: [lt._lt.eventId], weight: 0.3 },
           ],
         }, lt);
       }
-      var nb = latestBy(function (t) { return t._net.duration > 450; });
+
+      var nb = latestBy(function (t) { return t._net.duration >= 500; });
       if (nb) {
-        add({
-          id: "network-blocking-render:" + nb._net.url.split("?")[0], issueType: "network-blocking-render", category: "network", severity: nb._net.duration > 900 ? "high" : "medium",
-          source: nb._net.url, message: "MessageList waited " + Math.round(nb._net.duration) + "ms for " + nb._net.method + " " + nb._net.url + " before rendering results.",
-          cause: "The list only renders after the request resolves; there is no cached or streaming state.", possibleFix: "Render cached results immediately and revalidate (stale-while-revalidate), or show a skeleton.",
-          confidence: 0.74, impact: { estimatedDelayMs: Math.round(nb._net.duration) },
+        var n = nb._net;
+        var after = events.filter(function (e) { return e.type === "render" && e.traceId === nb.traceId && e.timestamp >= n.endTime && e.timestamp <= n.endTime + 200; });
+        if (after.length >= 2) add({
+          issueType: "network-blocking-render", category: "network", severity: n.duration >= 2000 ? "critical" : n.duration >= 1000 ? "high" : "medium", source: n.url,
+          message: n.method + " " + n.url + " took " + ms(n.duration) + "; " + after.length + " renders waited for its response.",
+          cause: "Rendering of MessageList depends on the response of " + n.url + ", so the UI update is delayed by the full request time.",
+          possibleFix: "Show pending/optimistic UI, cache or prefetch " + n.url + " (stale-while-revalidate), or split the response so MessageList can render earlier.",
+          impact: { estimatedDelayMs: n.duration },
           evidence: [
-            { kind: "measurement", label: "Request duration", value: nb._net.duration, unit: "ms", threshold: 400, eventIds: [nb._net.eventId], weight: 0.4 },
-            { kind: "correlation", label: "Render commit starts after response", value: 3, unit: "ms", eventIds: [nb._net.eventId, nb._list.eventId], weight: 0.34 },
+            { kind: "measurement", label: "Request duration", value: n.duration, unit: "ms", threshold: 500, eventIds: [n.eventId], weight: 0.4 },
+            { kind: "correlation", label: "Renders within 200ms after the response", value: after.length, unit: "count", threshold: 2, eventIds: after.slice(0, 20).map(function (e) { return e.eventId; }), weight: 0.3 },
+            { kind: "trace", label: "Renders attributed to the request trace after the response arrived", value: "trace", eventIds: [n.eventId], weight: 0.45 },
           ],
           metadata: { rootComponent: "MessageList" },
         }, nb);
       }
-      var burst = latestBy(function (t) { return t.renderCount > 20; });
+
+      // A production React build reports renders without their duration.
+      var burst = latestBy(function (t) { return t.renderCount > 20 && t.trigger.eventType === "click"; });
       if (burst) {
         var rowIds = burst.eventIds.filter(function (x) { return events.some(function (e) { return e.eventId === x && e.componentName === "MessageRow"; }); });
         add({
-          id: "interaction-induced-render-burst:MessageList", issueType: "interaction-induced-render-burst", category: "rendering", severity: "high",
-          source: "MessageList", message: burst.renderCount + " components re-rendered after “" + burst.trigger.label + "”.",
-          cause: "MessageList passes a new onSelect callback on every render, so every MessageRow re-renders.", possibleFix: "Memoize MessageRow with React.memo and stabilise callbacks with useCallback.",
-          confidence: 0.81, impact: { estimatedDelayMs: Math.round(burst.renderCount * 1.2), renderCostMs: round(burst.renderCount * 1.1) },
+          issueType: "interaction-induced-render-burst", category: "rendering", severity: "medium", source: "MessageList",
+          message: trigger(burst) + " triggered " + burst.renderCount + " renders within 160ms.",
+          cause: "State update in MessageList propagated to 2 components (MessageRow, Sidebar). Render timings were unavailable (e.g. a React production build), so the cost is unknown and the severity is based on the render count only.",
+          possibleFix: "Move state closer to where it is used, memoize children of MessageList (React.memo/useMemo), or batch the updates.",
+          impact: { estimatedDelayMs: burst.renderCount },
           evidence: [
-            { kind: "measurement", label: "Renders caused by one interaction", value: burst.renderCount, unit: "count", threshold: budgets.rendersPerInteraction, eventIds: rowIds.slice(0, 40), weight: 0.5 },
-            { kind: "heuristic", label: "Rows re-rendered with unchanged props", value: 42, unit: "%", threshold: budgets.wastedRenderPct, eventIds: rowIds.slice(0, 10), weight: 0.3 },
+            { kind: "measurement", label: "Renders within 160ms", value: burst.renderCount, unit: "count", threshold: 6, eventIds: rowIds.slice(0, 40), weight: 0.35 },
+            { kind: "heuristic", label: "Within the time window after " + burst.trigger.eventType + " on " + burst.trigger.target, value: "time-window", eventIds: rowIds.slice(0, 10), weight: 0.2 },
+            { kind: "heuristic", label: "Render timings unavailable: severity from render count only", value: "unknown", eventIds: [], weight: 0 },
           ],
-          metadata: { renderCount: burst.renderCount, rootComponent: "MessageList" },
+          metadata: { renderCount: burst.renderCount, rootComponent: "MessageList", renderCostUnknown: true, impactEstimated: true },
         }, burst);
       }
+
       var sidebar = events.filter(function (e) { return e.type === "render" && e.componentName === "Sidebar"; });
-      if (sidebar.length > 5) {
-        var w = sidebar.filter(function (e) { return e.wasted; });
+      var w = sidebar.filter(function (e) { return e.wasted; });
+      if (w.length >= 3) {
+        var share = round((w.length / sidebar.length) * 100);
         add({
-          id: "wasted-render:Sidebar", issueType: "wasted-render", category: "rendering", severity: "medium", source: "Sidebar",
-          message: "Sidebar re-rendered " + sidebar.length + " times with no prop, state or context change.",
-          cause: "Its parent App re-renders every 1.2s due to the auto-refresh clock state.", possibleFix: "Move the clock state into a leaf component or wrap Sidebar in React.memo.",
-          confidence: 0.95, impact: { estimatedDelayMs: round(w.length * 0.4), renderCostMs: round(w.reduce(function (a, e) { return a + e.durationMs; }, 0)) },
+          issueType: "wasted-render", category: "rendering", severity: "medium", source: "Sidebar",
+          message: "Sidebar re-rendered " + w.length + " times without any prop, state or context change (" + Math.round(share) + "% of its updates).",
+          cause: "Sidebar re-renders only because its parent rendered; its inputs were identical.",
+          possibleFix: "Wrap Sidebar in React.memo and keep the props it receives referentially stable (useMemo/useCallback), or move the parent's changing state below it.",
+          impact: { estimatedDelayMs: Math.round(w.reduce(function (a, e) { return a + e.durationMs; }, 0)), renderCostMs: round(w.reduce(function (a, e) { return a + e.durationMs; }, 0)) },
           evidence: [
-            { kind: "measurement", label: "Wasted render share", value: round((w.length / sidebar.length) * 100), unit: "%", threshold: budgets.wastedRenderPct, eventIds: w.slice(-12).map(function (e) { return e.eventId; }), weight: 0.7 },
-            { kind: "measurement", label: "Wasted renders", value: w.length, unit: "count", weight: 0.25 },
+            { kind: "measurement", label: "Re-renders with no prop, state or context change", value: w.length, unit: "count", threshold: 3, eventIds: w.slice(-12).map(function (e) { return e.eventId; }), weight: 0.6 },
+            { kind: "measurement", label: "Detected by fiber comparison", value: w.length, unit: "count", weight: 0.3 },
+            { kind: "measurement", label: "Share of updates that were wasted", value: share, unit: "%", weight: 0.15 },
           ],
-          metadata: { rootComponent: "App", affectedComponents: ["Sidebar"], timeWindowStart: sidebar[0].timestamp, timeWindowEnd: sidebar[sidebar.length - 1].timestamp },
+          metadata: { affectedComponents: ["Sidebar"], timeWindowStart: sidebar[0].timestamp, timeWindowEnd: sidebar[sidebar.length - 1].timestamp },
         });
       }
-      var lists = events.filter(function (e) { return e.type === "render" && e.componentName === "MessageList" && e.durationMs > budgets.componentRenderMs; });
-      if (lists.length) {
-        var worst = lists.reduce(function (a, b) { return b.durationMs > a.durationMs ? b : a; });
+
+      var over = events.filter(function (e) { return e.type === "render" && e.componentName === "MessageList" && e.durationMs > budgets.componentRenderMs; });
+      if (over.length >= 2) {
+        over.sort(function (a, b) { return b.durationMs - a.durationMs; });
+        var top = over[0];
         add({
-          id: "slow-component:MessageList", issueType: "slow-component", category: "rendering", severity: "medium", source: "MessageList",
-          message: "MessageList render took up to " + round(worst.durationMs) + "ms (" + lists.length + " renders over budget).",
-          cause: "Sorting and filtering the full message array happens during render.", possibleFix: "Memoize the derived list with useMemo keyed on messages + query.",
-          confidence: 0.69, impact: { estimatedDelayMs: round(worst.durationMs - budgets.componentRenderMs), renderCostMs: round(worst.durationMs) },
-          evidence: [{ kind: "measurement", label: "Slowest render", value: worst.durationMs, unit: "ms", threshold: budgets.componentRenderMs, eventIds: [worst.eventId], weight: 0.69 }],
-          metadata: { affectedComponents: ["MessageList"], timeWindowStart: worst.timestamp, timeWindowEnd: worst.timestamp + worst.durationMs },
-          traceId: worst.traceId,
-        });
-      }
-      var key = latestBy(function (t) { return t.trigger.eventType === "keydown"; });
-      if (key) {
-        add({
-          id: "keystroke-render-loop:input#query", issueType: "keystroke-render-loop", category: "interaction", severity: "high", source: "input#query",
-          message: "Each keystroke in the search field triggers " + key.renderCount + " renders and a network request.",
-          cause: "The query state lives in App and the fetch is not debounced.", possibleFix: "Debounce the request and keep the input state local (useDeferredValue for the list).",
-          confidence: 0.63, impact: { estimatedDelayMs: Math.round(key.latencyMs * 0.5) },
+          issueType: "slow-component", category: "rendering", severity: byRatio(top.durationMs / budgets.componentRenderMs), source: "MessageList",
+          message: "MessageList exceeded the " + budgets.componentRenderMs + "ms render budget " + over.length + " times (max " + round(top.durationMs) + "ms" + ", p95 " + round(top.durationMs) + "ms" + ").",
+          cause: "MessageList does expensive work while rendering (large lists, heavy computation or deep subtrees).",
+          possibleFix: "Memoize expensive computations in MessageList (useMemo), virtualize long lists, or split it so less re-renders per update.",
+          impact: { estimatedDelayMs: Math.round(top.durationMs - budgets.componentRenderMs), renderCostMs: top.durationMs },
           evidence: [
-            { kind: "correlation", label: "Renders per keystroke", value: key.renderCount, unit: "count", threshold: 5, eventIds: key.eventIds.slice(0, 20), weight: 0.4 },
-            { kind: "heuristic", label: "Request fired per keystroke", value: "yes", eventIds: [key._net.eventId], weight: 0.23 },
+            { kind: "measurement", label: "Slowest render", value: top.durationMs, unit: "ms", threshold: budgets.componentRenderMs, eventIds: [top.eventId], weight: 0.5 },
+            { kind: "measurement", label: "p95 render time", value: top.durationMs, unit: "ms", threshold: budgets.componentRenderMs, eventIds: [top.eventId], weight: 0.3 },
+            { kind: "measurement", label: "Renders over budget", value: over.length, unit: "count", threshold: 1, eventIds: over.slice(0, 10).map(function (e) { return e.eventId; }), weight: 0.2 },
           ],
-        }, key);
-      }
-      var lat = traces.map(function (t) { return t.latencyMs; }).sort(function (a, b) { return a - b; });
-      var p75 = lat.length ? lat[Math.min(lat.length - 1, Math.ceil(lat.length * 0.75) - 1)] : null;
-      if (p75 !== null && p75 > budgets.interactionLatencyMs) {
-        add({
-          id: "budget-exceeded:interactionLatencyMs", issueType: "budget-exceeded", category: "budget", severity: "low", source: "Interaction latency budget",
-          message: "p75 interaction latency is " + Math.round(p75) + "ms (budget " + budgets.interactionLatencyMs + "ms).", cause: "See slow-interaction insights for the worst offenders.",
-          possibleFix: "Address the slowest interactions first; adjust the budget if the target is unrealistic.", confidence: 1, impact: { estimatedDelayMs: Math.round(p75 - budgets.interactionLatencyMs) },
-          evidence: [{ kind: "budget", label: "p75 interaction latency", value: p75, unit: "ms", threshold: budgets.interactionLatencyMs, eventIds: [], weight: 1 }],
+          metadata: { affectedComponents: ["MessageList"], timeWindowStart: top.timestamp, timeWindowEnd: top.timestamp + top.durationMs },
         });
       }
-      return out;
+
+      // The same cascade on several keystrokes is one insight that names all of their traces.
+      var keys = traces.filter(function (t) { return t.trigger.eventType === "keydown"; });
+      if (keys.length) {
+        var peak = Math.max.apply(null, keys.map(function (t) { return t.renderCount; }));
+        var field = '"Search" (input#q)';
+        var ids = keys.map(function (t) { return t._inter.eventId; });
+        add({
+          issueType: "keystroke-render-loop", category: "interaction", severity: peak >= 9 ? "high" : "medium", source: "input#q",
+          message: keys.length > 1 ? "Typing in " + field + ": " + keys.length + " keystrokes re-rendered from MessageList, up to " + peak + " renders each." : "One keystroke in " + field + " triggered " + peak + " renders.",
+          cause: "Each keystroke updates state in MessageList, re-rendering 2 other components.",
+          possibleFix: "Keep the input state local to the field, debounce derived work (useDeferredValue/useTransition), and memoize expensive children of MessageList.",
+          impact: { estimatedDelayMs: keys[0]._list.durationMs, renderCostMs: keys[0]._list.durationMs },
+          evidence: [
+            { kind: "measurement", label: "Renders within 120ms of the keystroke", value: peak, unit: "count", threshold: 3, eventIds: ids.slice(0, 20), weight: 0.4 },
+            attributed(keys[0], ids.slice(0, 20)),
+            { kind: "correlation", label: "Keystrokes with the same cascade", value: keys.length, unit: "count", eventIds: ids.slice(0, 20), weight: 0.1 },
+          ],
+          metadata: { rootComponent: "MessageList", renderCount: peak, keystrokeCount: keys.length, traceIds: keys.map(function (t) { return t.traceId; }) },
+        }, keys[0]);
+      }
+
+      // No budget-exceeded insight: the rule stays quiet when a specific rule above covers that budget.
+      var rank = { critical: 0, high: 1, medium: 2, low: 3 };
+      return out.sort(function (a, b) { return rank[a.severity] - rank[b.severity] || b.impact.estimatedDelayMs - a.impact.estimatedDelayMs; });
     }
 
     function summary(ins) {
@@ -405,7 +453,7 @@
       hello: function (mode) {
         return {
           source: "perf-engine", version: 2, type: "HELLO", timestamp: now(),
-          payload: { sessionId: sessionId, engineVersion: "0.4.0-preview", url: "http://localhost:5173/inbox?folder=primary", title: "Perf Demo — Inbox", timeOrigin: timeOrigin,
+          payload: { sessionId: sessionId, engineVersion: "0.5.0-preview", url: "http://localhost:5173/inbox", title: "Example inbox", timeOrigin: timeOrigin,
             config: { trackEvents: true, trackNetwork: true, trackRenders: true, trackLongTasks: true, trackInteractions: true, react: true, mode: mode === "injected" ? "injected" : "app" } },
         };
       },
@@ -414,7 +462,7 @@
         return {
           source: "perf-engine", version: 2, type: "SNAPSHOT", timestamp: now(),
           payload: {
-            sessionId: sessionId, engineVersion: "0.4.0-preview", capturedAt: capturedAt, timeOrigin: timeOrigin, paused: paused,
+            sessionId: sessionId, engineVersion: "0.5.0-preview", capturedAt: capturedAt, timeOrigin: timeOrigin, paused: paused,
             insights: ins, events: events.slice(), droppedEvents: dropped, traces: traces.map(publicTrace), summary: summary(ins), budgets: Object.assign({}, budgets),
             vitals: engineVitals(),
           },
@@ -473,12 +521,12 @@
       vitals.interactions = interactions;
     }
 
-    var TARGETS = ["button#search.primary", "button.star", "input#query", "a.nav-item", "li.message-row.unread"];
-    var APIS = ["/api/messages?q=perf&page=2", "/api/search?q=re", "/api/folders/inbox", "/api/sync", "/api/messages/star"];
+    var TARGETS = ["button#search.primary", "button.star", "input#q", "a.nav-item", "li.message-row.unread"];
+    var APIS = ["/api/messages?q&page", "/api/search?q", "/api/folders/inbox", "/api/sync", "/api/messages/star"];
 
     function interaction(t) {
       interactionId += 7;
-      var heavy = Math.random() < 0.4;
+      var heavy = random() < 0.4;
       var proc = heavy ? rand(140, 320) : rand(20, 90);
       var inputDelay = rand(2, 24);
       var pres = rand(8, 40);
@@ -494,15 +542,15 @@
           scripts: [{ invoker: target.split(".")[0].toUpperCase() + ".on" + (name === "keydown" ? "keydown" : "click"), sourceURL: ORIGIN + "/assets/index-4f2a.js", sourceFunctionName: "handle" + (name === "keydown" ? "Search" : "Click"), duration: round(proc * 0.9) }],
         });
       }
-      var failed = Math.random() < 0.12;
+      var failed = random() < 0.12;
       var status = failed ? pick([500, 503, 0]) : 200;
-      harEntry(t + inputDelay + proc * 0.3, pick(APIS), { time: failed ? rand(300, 1400) : rand(80, heavy ? 1300 : 450), status: status, error: status === 0 ? "net::ERR_CONNECTION_RESET" : undefined, method: Math.random() < 0.2 ? "POST" : "GET" });
+      harEntry(t + inputDelay + proc * 0.3, pick(APIS), { time: failed ? rand(300, 1400) : rand(80, heavy ? 1300 : 450), status: status, error: status === 0 ? "net::ERR_CONNECTION_RESET" : undefined, method: random() < 0.2 ? "POST" : "GET" });
     }
 
     function seedPage() {
       var t0 = now() - 48000;
       // Page load: document, scripts, styles, images, fonts.
-      harEntry(t0 - 2, "/inbox?folder=primary", { type: "document", time: 460 });
+      harEntry(t0 - 2, "/inbox", { type: "document", time: 460 });
       harEntry(t0 + 470, "/assets/index-4f2a.js", { type: "script", time: 380 });
       harEntry(t0 + 472, "/assets/index-91cc.css", { type: "stylesheet", time: 120, cache: true });
       harEntry(t0 + 880, "/img/hero.avif", { type: "image", time: 1650, cross: true });
@@ -514,8 +562,8 @@
       push({ kind: "loaf", startTime: t0 + 2200, duration: 72, blockingDuration: 0, scripts: [] });
       var t = t0 + 3500;
       while (t < now() - 1500) {
-        if (Math.random() < 0.55) interaction(t);
-        if (Math.random() < 0.3) harEntry(t + 400, "/api/poll", { type: "xhr", time: rand(40, 160), cache: Math.random() < 0.3 });
+        if (random() < 0.55) interaction(t);
+        if (random() < 0.3) harEntry(t + 400, "/api/poll", { type: "xhr", time: rand(40, 160), cache: random() < 0.3 });
         t += rand(1800, 3600);
       }
     }
@@ -528,8 +576,8 @@
       getHAR: function () { return { entries: har.slice() }; },
       /** New HAR entries since the last call (for onRequestFinished). */
       tick: function () {
-        if (Math.random() < 0.6) interaction(now() - 300);
-        if (Math.random() < 0.3) harEntry(now() - 200, "/api/poll", { type: "xhr", time: rand(40, 160) });
+        if (random() < 0.6) interaction(now() - 300);
+        if (random() < 0.3) harEntry(now() - 200, "/api/poll", { type: "xhr", time: rand(40, 160) });
         var out = har.slice(harCursor);
         harCursor = har.length;
         return out;
@@ -538,7 +586,7 @@
         return JSON.parse(JSON.stringify({
           v: 1, cursor: seq, entries: entries.filter(function (e) { return e.seq > cursor; }), dropped: 0, vitals: vitals,
           supported: { loaf: true, event: true, lcp: true, cls: true, paint: true, navigation: true, longtask: true },
-          timeOrigin: timeOrigin, now: now(), href: ORIGIN + "/inbox?folder=primary", origin: ORIGIN, title: "Perf Demo — Inbox",
+          timeOrigin: timeOrigin, now: now(), href: ORIGIN + "/inbox", origin: ORIGIN, title: "Example inbox",
         }));
       },
     };

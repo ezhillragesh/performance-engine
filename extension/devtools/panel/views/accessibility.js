@@ -8,8 +8,7 @@
 // other two refine the same list asynchronously; results are merged per element + unified rule.
 // Engine names are never shown in the UI (hidden `sources` stay in the data for exports).
 //
-// Wiring (main.js): VIEWS row { id: "accessibility", label: "Accessibility", icon: "check" }; the view
-// exposes getReport() for Export and onNavigated(). It loads its stylesheet (panel/a11y.css) itself.
+// Wiring (main.js): one VIEWS row; the view exposes getReport() for Export and onNavigated(). It loads its stylesheet (panel/a11y.css) itself.
 //
 // Dependencies are injectable for tests / the dev preview:
 //   createAccessibilityView(ctx, { evalInPage(code) => Promise<result>, loadAuditSource() => Promise<string>,
@@ -201,10 +200,6 @@ export function groupFindings(findings, by, rank) {
   return groups;
 }
 
-export function gradeForScore(score) {
-  return !isNum(score) ? "none" : score >= 90 ? "good" : score >= 50 ? "needs-improvement" : "poor";
-}
-
 const VERSION_RANK = { "2.0": 0, "2.1": 1, "2.2": 2 };
 const LEVEL_RANK = { A: 0, AA: 1, AAA: 2 };
 
@@ -310,7 +305,6 @@ function saveStandard(st) {
 
 function glyph(name, size = 16) {
   const paths = {
-    person: [["circle", { cx: 8, cy: 3, r: 1.4, fill: "currentColor", stroke: "none" }], ["path", { d: "M3 5.8c1.7.5 3.3.7 5 .7s3.3-.2 5-.7M8 6.5v3.2M8 9.7 5.6 14M8 9.7l2.4 4.3" }]],
     inspect: [["path", { d: "M3 3h6.5M3 3v6.5M3 13h2M13 3v2" }], ["path", { d: "m7.5 7.5 6 2.3-2.6.9-.9 2.6z", fill: "currentColor" }]],
     target: [["circle", { cx: 8, cy: 8, r: 5 }], ["circle", { cx: 8, cy: 8, r: 1.8, fill: "currentColor", stroke: "none" }], ["path", { d: "M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" }]],
     external: [["path", { d: "M9 2.5h4.5V7M13.5 2.5 7.5 8.5M11.5 9.5v4h-9v-9h4" }]],
@@ -350,6 +344,8 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     filters: { kind: "all", impact: "all", level: "all", search: "", rule: "", criterion: "" },
     groupBy: "rule",
     selectedId: null,
+    picked: false, // the user chose the selected finding (else the first one is selected for them)
+    showFilters: false,
     collapsed: new Set(),
     expanded: new Set(), // groups showing all rows (see GROUP_PAGE)
     notice: null,
@@ -388,29 +384,18 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
   const shownStandard = () => shownReport()?.standard || st.standard;
 
   // ── Header ──
-  const ringHost = h("div", { class: "a11y-ring-host" });
-  const countsEl = h("div", { class: "a11y-counts" });
-  const metaEl = h("p", { class: "a11y-meta caption" });
-  const pageEl = h("p", { class: "a11y-page" });
+  const scoreEl = h("p", { class: "score a11y-score", title: "Score of the automated checks" });
+  const countsEl = h("p", { class: "a11y-counts" });
+  const metaEl = h("p", { class: "a11y-meta caption num" });
   const liveBtn = h(
     "button",
-    { type: "button", class: "pill-toggle a11y-live", "aria-pressed": "false", title: "Re-audit automatically when the page DOM changes", onClick: () => setLive(!st.live) },
-    h("span", { class: "a11y-live-dot", "aria-hidden": "true" }),
+    { type: "button", class: "btn btn-toggle a11y-live", "aria-pressed": "false", title: "Audit again when the page changes", onClick: () => setLive(!st.live) },
     h("span", { text: "Live" }),
   );
-  const cancelBtn = h("button", { type: "button", class: "btn a11y-cancel", hidden: true, onClick: () => cancelScan() }, h("span", { text: "Cancel" }));
-  const rescanBtn = h("button", { type: "button", class: "btn btn-accent a11y-rescan", onClick: () => scan({ reset: true }) }, icon("refresh", 14), h("span", { text: "Run audit" }));
-  const header = h(
-    "header",
-    { class: "a11y-head" },
-    ringHost,
-    h("div", { class: "a11y-summary" }, pageEl, countsEl, metaEl),
-    h("span", { class: "spacer" }),
-    h("div", { class: "a11y-actions" }, liveBtn, cancelBtn, rescanBtn),
-  );
+  const cancelBtn = h("button", { type: "button", class: "btn", hidden: true, onClick: () => cancelScan(), text: "Cancel" });
+  const rescanBtn = h("button", { type: "button", class: "btn btn-primary", onClick: () => scan({ reset: true }) }, icon("refresh", 14), h("span", { text: "Run audit" }));
   const progress = h("div", { class: "a11y-progress", role: "progressbar", "aria-label": "Scanning page", hidden: true }, h("span", { class: "a11y-progress-bar" }));
 
-  // ── Standard bar (all sub-views) ──
   const viewControl = segmented({
     label: "Accessibility view",
     value: "issues",
@@ -425,32 +410,32 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
       render("ui");
     },
   });
+  const header = h(
+    "header",
+    { class: "a11y-head" },
+    h("div", { class: "a11y-summary" }, h("div", { class: "a11y-line" }, scoreEl, countsEl), metaEl),
+    viewControl.el,
+    h("div", { class: "actions" }, liveBtn, cancelBtn, rescanBtn),
+  );
+
+  // ── Filters: one row (standard, kind, search); the rest behind "Filters" ──
   const standardSelect = h(
     "select",
     { class: "select a11y-standard", "aria-label": "Standard", title: "Standard to audit against", onChange: (e) => setStandard(standardFromValue(e.target.value, st.standard)) },
     ["2.2", "2.1", "2.0"].map((v) => h("optgroup", { label: `WCAG ${v}` }, ["A", "AA", "AAA"].map((l) => h("option", { value: `wcag:${v}:${l}`, text: `WCAG ${v} · ${l}` })))),
     h("optgroup", { label: "Regulations" }, h("option", { value: "section508", text: "Section 508" }), h("option", { value: "en301549", text: "EN 301 549" })),
   );
-  const bpToggle = h("button", { type: "button", class: "pill-toggle a11y-toggle", "aria-pressed": "true", title: "Include rules that are not tied to a WCAG success criterion", onClick: () => setStandard({ ...st.standard, bestPractices: !st.standard.bestPractices }) }, h("span", { text: "Best practices" }));
-  const reviewToggle = h("button", { type: "button", class: "pill-toggle a11y-toggle", "aria-pressed": "true", title: "Include possible issues that a person needs to confirm", onClick: () => setStandard({ ...st.standard, includeReview: !st.standard.includeReview }) }, h("span", { text: "Needs review" }));
-  const standardBar = h("div", { class: "a11y-standardbar" }, viewControl.el, h("span", { class: "spacer" }), standardSelect, bpToggle, reviewToggle);
-
-  // ── Issue filters ──
+  const bpToggle = h("button", { type: "button", class: "btn btn-toggle", "aria-pressed": "true", title: "Include rules that are not tied to a WCAG success criterion", onClick: () => setStandard({ ...st.standard, bestPractices: !st.standard.bestPractices }) }, h("span", { text: "Best practices" }));
+  const reviewToggle = h("button", { type: "button", class: "btn btn-toggle", "aria-pressed": "true", title: "Include possible issues that a person needs to confirm", onClick: () => setStandard({ ...st.standard, includeReview: !st.standard.includeReview }) }, h("span", { text: "Needs review" }));
   const setFilter = (patch) => {
     Object.assign(st.filters, patch);
     render("ui");
   };
-  const kindControl = segmented({
-    label: "Finding kind",
-    value: "all",
-    options: [
-      { value: "all", label: "All" },
-      { value: "error", label: "Errors" },
-      { value: "review", label: "Needs review" },
-      { value: "warning", label: "Warnings" },
-    ],
-    onChange: (v) => setFilter({ kind: v }),
-  });
+  const kindSelect = h(
+    "select",
+    { class: "select", "aria-label": "Finding kind", onChange: (e) => setFilter({ kind: e.target.value }) },
+    [["all", "All kinds"], ["error", "Errors"], ["review", "Needs review"], ["warning", "Warnings"]].map(([value, text]) => h("option", { value, text })),
+  );
   const impactSelect = h(
     "select",
     { class: "select", "aria-label": "Impact filter", onChange: (e) => setFilter({ impact: e.target.value }) },
@@ -478,22 +463,29 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     },
   });
   const search = searchField({ placeholder: "Filter findings", label: "Filter findings", onInput: (v) => setFilter({ search: v }) });
-  const scopeChipHost = h("span", { class: "a11y-scope-host" });
-  const filterbar = h("div", { class: "filterbar a11y-filterbar" }, kindControl.el, impactSelect, levelSelect, scopeChipHost, groupControl.el, search.el);
+  const filtersBtn = h("button", { type: "button", class: "btn", "aria-expanded": "false", "aria-controls": "a11y-more-filters", onClick: () => {
+      st.showFilters = !st.showFilters;
+      render("ui");
+    } });
+  const issueOnly = [kindSelect, search.el]; // hidden in the WCAG and Rules views
+  const filterbar = h("div", { class: "filterbar" }, standardSelect, kindSelect, search.el, filtersBtn);
+  const issueFilters = h("span", { class: "actions" }, impactSelect, levelSelect, groupControl.el);
+  const moreFilters = h("div", { class: "filterbar", id: "a11y-more-filters" }, issueFilters, h("span", { class: "actions" }, bpToggle, reviewToggle));
 
   // ── Body ──
-  const listStatus = h("div", { class: "list-status caption", role: "status" });
+  const listStatus = h("div", { class: "list-status", role: "status" });
+  const scopeHost = h("div", { class: "a11y-scope" });
   const groupsEl = h("div", { class: "a11y-groups" });
   const listWrap = h("div", { class: "pane pane-list a11y-list" });
-  const detail = h("div", { class: "pane pane-detail a11y-detail-pane", "aria-live": "polite" });
-  const split = h("div", { class: "split a11y-split" }, listWrap, detail);
-  const issuesEl = h("div", { class: "a11y-issues" }, filterbar, split);
+  const detail = h("div", { class: "pane pane-detail a11y-detail-pane", role: "region", "aria-label": "Selected finding" });
+  const split = h("div", { class: "split" }, listWrap, detail);
+  const issuesEl = h("div", { class: "a11y-issues" }, scopeHost, split);
   const coverageEl = h("div", { class: "a11y-coverage" });
   const noticeHost = h("div", { class: "a11y-notice-host" });
   const body = h("div", { class: "a11y-body" });
-  const creditsLink = h("a", { class: "btn-link a11y-credits", href: extUrl(NOTICES_PATH), target: "_blank", rel: "noopener noreferrer", title: "Licenses of the open-source projects this audit is built on" }, h("span", { text: "Open-source credits" }));
-  const footer = h("footer", { class: "a11y-footer caption" }, h("span", { class: "a11y-footer-note", text: "Automated checks find only part of the barriers — also test with a keyboard and a screen reader." }), h("span", { class: "spacer" }), creditsLink);
-  const el = h("section", { class: "view view-a11y", "aria-label": "Accessibility" }, header, progress, noticeHost, standardBar, body, footer);
+  const creditsLink = h("a", { class: "btn-link", href: extUrl(NOTICES_PATH), target: "_blank", rel: "noopener noreferrer", title: "Licenses of the open-source projects this audit is built on" }, h("span", { text: "Open-source credits" }));
+  const footer = h("footer", { class: "a11y-footer" }, h("span", { text: "Automated checks find only part of the barriers. Also test with a keyboard and a screen reader." }), h("span", { class: "spacer" }), creditsLink);
+  const el = h("section", { class: "view view-a11y", "aria-label": "Accessibility" }, header, progress, noticeHost, filterbar, moreFilters, body, footer);
 
   listKeyNav(groupsEl, {
     itemSelector: "li[role=option]",
@@ -563,7 +555,10 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     merged.elementsScanned = Math.max(...parts.map((p) => p.elementsScanned || 0));
     for (const f of merged.findings) if (!rank.has(f.id)) rank.set(f.id, rank.size);
     st.report = merged;
-    if (st.selectedId && !merged.findings.some((f) => f.id === st.selectedId)) st.selectedId = null;
+    if (st.selectedId && !merged.findings.some((f) => f.id === st.selectedId)) {
+      st.selectedId = null;
+      st.picked = false;
+    }
   }
 
   async function scan({ reset = false } = {}) {
@@ -629,6 +624,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     if (!st.touchedDuringScan && st.report) {
       rank.clear();
       for (const f of st.report.findings) rank.set(f.id, rank.size);
+      if (!st.picked) st.selectedId = null; // the list settled: select its first finding again
     }
     st.touchedDuringScan = false;
     stopTicker();
@@ -702,6 +698,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     if (st.scanning) cancelScan();
     st.stale = !!st.report;
     st.selectedId = null;
+    st.picked = false;
     lastDetailKey = "";
     rank.clear();
     clearTimeout(navTimer);
@@ -745,6 +742,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
   function select(id) {
     if (st.scanning) st.touchedDuringScan = true;
     st.selectedId = id;
+    st.picked = true;
     render("ui");
   }
 
@@ -760,19 +758,18 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     const imp = importedData();
     const n = imp
       ? imp.a11y
-        ? { text: "Imported audit (read-only). Accessibility audits run live — return to live to scan.", tone: "info" }
+        ? { text: "Imported audit (read-only). Return to live to audit the page.", tone: "info" }
         : null
-      : st.notice || (st.stale && !st.scanning ? { text: "Page navigated — these findings are from the previous page.", tone: "info", stale: true } : null);
+      : st.notice || (st.stale && !st.scanning ? { text: "The page navigated. These findings are from the previous page.", tone: "info", stale: true } : null);
     if (!n) return replaceChildren(noticeHost);
     replaceChildren(
       noticeHost,
       h(
         "div",
-        { class: `banner banner-${n.tone === "warn" ? "warn" : "info"} a11y-notice`, role: "status" },
+        { class: ["banner", n.tone === "warn" ? "tone-bad" : ""], role: "status" },
         icon(n.tone === "warn" ? "warning" : "info", 14),
-        ellipsis(n.text),
-        h("span", { class: "spacer" }),
-        n.stale ? h("button", { type: "button", class: "btn btn-small", text: "Run audit", onClick: () => scan({ reset: true }) }) : null,
+        h("span", { class: "banner-text", text: n.text }),
+        n.stale ? h("button", { type: "button", class: "btn", text: "Run audit", onClick: () => scan({ reset: true }) }) : null,
       ),
     );
   }
@@ -781,41 +778,40 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     const r = shownReport();
     const imported = !!importedData();
     const score = r ? r.score : null;
-    replaceChildren(ringHost, scoreRing(score, st.scanning));
-    setText(pageEl, r ? r.title || r.url || "Inspected page" : "Accessibility audit");
-    pageEl.title = r?.url || "";
+    replaceChildren(scoreEl, h("span", { text: "Score " }), h("strong", { class: "num", text: isNum(score) ? String(score) : "—" }));
+    scoreEl.hidden = false;
     const elapsed = st.scanning ? `${((Date.now() - st.scanStart) / 1000).toFixed(1)} s` : "";
     if (r) {
       replaceChildren(
         countsEl,
-        countPill("error", r.counts.errors, "Errors", "Error"),
-        countPill("review", r.counts.reviews ?? 0, "Need review", "Needs review"),
-        countPill("warning", r.counts.warnings, "Warnings", "Warning"),
-        h("span", { class: "a11y-count-sep", "aria-hidden": "true" }),
-        IMPACTS.map((i) => h("span", { class: `a11y-impact-count impact-${i}`, title: `${IMPACT_LABEL[i]} impact` }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { class: "num", text: String(r.counts.byImpact[i]) }), h("span", { class: "a11y-impact-name", text: ` ${IMPACT_LABEL[i]}` }))),
+        count("error", r.counts.errors, "errors", "error"),
+        count("review", r.counts.reviews ?? 0, "to review", "to review"),
+        count("warning", r.counts.warnings, "warnings", "warning"),
       );
+      const title = r.title || r.url;
+      metaEl.title = [title, r.url].filter(Boolean).join("\n");
       const bits = st.scanning
         ? [`Scanning page… ${elapsed}`]
-        : [`${imported ? "Imported · scanned" : "Scanned"} ${formatClock(r.timestamp)}`, formatMs(r.durationMs), `${formatCount(r.elementsScanned)} elements`, `${r.rulesChecked ? r.rulesChecked.length : r.rulesRun || RULE_COUNT} rules checked`];
+        : [`${imported ? "Imported, scanned" : "Scanned"} ${formatClock(r.timestamp)}`, formatMs(r.durationMs), `${formatCount(r.elementsScanned)} element${r.elementsScanned === 1 ? "" : "s"}`, `${pluralize(r.rulesChecked ? r.rulesChecked.length : r.rulesRun || RULE_COUNT, "rule")} checked`];
       if (!st.scanning) bits.push(R.standardLabel(shownStandard()));
       if (!st.scanning && st.cancelled && !imported) bits.push("partial (cancelled)");
       else if (!st.scanning && st.incomplete && !imported) bits.push("some checks could not run");
-      if (r.truncated) bits.push(r.droppedFindings ? `truncated (+${r.droppedFindings} findings not shown)` : "truncated by time budget");
-      setText(metaEl, bits.join(" · "));
+      if (r.truncated) bits.push(r.droppedFindings ? `${pluralize(r.droppedFindings, "more finding")} not shown` : "stopped at the time limit");
+      setText(metaEl, bits.join(", "));
     } else {
       replaceChildren(countsEl);
+      scoreEl.hidden = true;
       setText(metaEl, imported ? "Imported bundle" : st.scanning ? `Scanning page… ${elapsed}` : `${RULE_COUNT} rules on the live DOM`);
     }
     rescanBtn.disabled = st.scanning || imported;
     liveBtn.disabled = imported;
     cancelBtn.hidden = !st.scanning;
     progress.hidden = !st.scanning;
-    replaceChildren(rescanBtn, st.scanning ? h("span", { class: "spinner a11y-btn-spinner", "aria-hidden": "true" }) : icon("refresh", 14), h("span", { text: st.scanning ? "Scanning page…" : "Run audit" }));
+    replaceChildren(rescanBtn, st.scanning ? h("span", { class: "spinner", "aria-hidden": "true" }) : icon("refresh", 14), h("span", { text: st.scanning ? "Scanning" : "Run audit" }));
     liveBtn.setAttribute("aria-pressed", st.live ? "true" : "false");
-    liveBtn.classList.toggle("is-live", st.live);
   }
 
-  function renderStandardBar() {
+  function renderFilters(shown) {
     const imported = !!importedData();
     const std = shownStandard();
     standardSelect.value = standardValue(std);
@@ -825,9 +821,24 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     bpToggle.disabled = imported;
     reviewToggle.disabled = imported;
     viewControl.set(st.view);
+    const issues = st.view === "issues";
+    const f = st.filters;
+    kindSelect.value = f.kind;
+    impactSelect.value = f.impact;
+    levelSelect.value = f.level;
+    search.set(f.search);
+    groupControl.set(st.groupBy);
+    for (const el of issueOnly) el.hidden = !issues;
+    issueFilters.hidden = !issues;
+    viewControl.el.hidden = !shown;
+    filterbar.hidden = !shown && imported;
+    moreFilters.hidden = filterbar.hidden || !st.showFilters;
+    const active = (issues ? (f.impact !== "all") + (f.level !== "all") : 0) + !std.bestPractices + !std.includeReview;
+    setText(filtersBtn, active ? `Filters (${active})` : "Filters");
+    filtersBtn.setAttribute("aria-expanded", st.showFilters ? "true" : "false");
   }
 
-  function render(topic) {
+  function render() {
     const imported = !!importedData();
     if (!imported && !st.autoScanned && !st.scanning && isShown()) {
       // First time the view is shown (or first show after a navigation): audit automatically.
@@ -836,34 +847,25 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     }
     renderHeader();
     renderNotice();
-    renderStandardBar();
     const r = shownReport();
+    renderFilters(!!r);
 
     if (!r) {
-      header.classList.toggle("is-empty", true);
-      standardBar.hidden = imported;
       if (imported) return replaceChildren(body, importedState());
       if (st.error) return replaceChildren(body, errorState());
       if (st.scanning) return replaceChildren(body, h("div", { class: "empty", role: "status" }, h("div", { class: "spinner", "aria-hidden": "true" }), h("p", { class: "empty-title", text: "Scanning page…" }), h("p", { class: "empty-body", text: `Checking ${RULE_COUNT} accessibility rules against the live DOM.` })));
       return replaceChildren(body, introState());
     }
-    standardBar.hidden = false;
-    header.classList.toggle("is-empty", false);
     if (st.error && !st.scanning && !imported) flashOnce(st.error);
     if (st.view === "wcag") return renderWcagView(r);
     if (st.view === "rules") return renderRulesView(r);
-    renderIssues(r, topic);
+    renderIssues(r);
   }
 
-  function renderIssues(r, topic) {
+  function renderIssues(r) {
     if (!body.contains(issuesEl)) replaceChildren(body, issuesEl);
     const f = st.filters;
-    kindControl.set(f.kind);
-    groupControl.set(st.groupBy);
-    impactSelect.value = f.impact;
-    levelSelect.value = f.level;
-    search.set(f.search);
-    replaceChildren(scopeChipHost, scopeChip());
+    replaceChildren(scopeHost, scopeChip());
 
     if (r.findings.length === 0) {
       replaceChildren(
@@ -871,17 +873,17 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
         emptyState({
           iconName: "check",
           title: st.scanning ? "No issues so far" : "No issues found",
-          body: `${pluralize(r.rulesChecked ? r.rulesChecked.length : r.rulesRun || RULE_COUNT, "rule")} passed on ${formatCount(r.elementsScanned)} elements (${R.standardLabel(shownStandard())}). Automated checks find only part of the barriers — also try the page with a keyboard and a screen reader.`,
+          body: `${pluralize(r.rulesChecked ? r.rulesChecked.length : r.rulesRun || RULE_COUNT, "rule")} passed on ${formatCount(r.elementsScanned)} element${r.elementsScanned === 1 ? "" : "s"} (${R.standardLabel(shownStandard())}).`,
         }),
       );
-      replaceChildren(detail, placeholder("Nothing to fix here."));
+      replaceChildren(detail);
       lastDetailKey = "";
       return;
     }
 
     const visible = filterFindings(r.findings, f);
     const hidden = r.findings.length - visible.length;
-    setText(listStatus, (hidden ? `${visible.length} of ${pluralize(r.findings.length, "finding")} shown` : pluralize(r.findings.length, "finding")) + (st.scanning ? " · refining…" : ""));
+    setText(listStatus, (hidden ? `${visible.length} of ${pluralize(r.findings.length, "finding")} shown` : pluralize(r.findings.length, "finding")) + (st.scanning ? ", still checking" : ""));
     if (visible.length === 0) {
       replaceChildren(
         listWrap,
@@ -895,15 +897,20 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
       );
     } else {
       if (!listWrap.contains(groupsEl)) replaceChildren(listWrap, listStatus, groupsEl);
-      renderGroups(groupFindings(visible, st.groupBy, importedData() ? null : rank));
+      const groups = groupFindings(visible, st.groupBy, importedData() ? null : rank);
+      if (!visible.some((x) => x.id === st.selectedId)) {
+        st.selectedId = groups[0].items[0].id;
+        st.picked = false;
+      }
+      renderGroups(groups);
     }
 
-    const sel = st.selectedId ? r.findings.find((x) => x.id === st.selectedId) : null;
-    const key = sel ? `${sel.id}|${r.timestamp}|${sel.kind}|${sel.impact}` : `none|${r.timestamp}`;
-    if (key !== lastDetailKey || topic === "data") {
+    const sel = visible.find((x) => x.id === st.selectedId);
+    const key = sel ? `${sel.id}|${sel.kind}|${sel.impact}|${sel.message}|${!!importedData()}` : `none|${r.timestamp}`;
+    if (key !== lastDetailKey) {
       lastDetailKey = key;
       if (sel) renderDetail(sel);
-      else replaceChildren(detail, placeholder("Select a finding to see how to fix it."));
+      else replaceChildren(detail);
     }
   }
 
@@ -913,9 +920,9 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     const label = f.rule ? R.unifiedRule(f.rule)?.title || f.rule : `${f.criterion} ${wcagTitle(f.criterion)}`;
     return h(
       "button",
-      { type: "button", class: "chip chip-button a11y-scope-chip", title: "Remove this filter", onClick: () => setFilter({ rule: "", criterion: "" }) },
-      h("span", { class: "ellipsis", text: label }),
-      icon("close", 10),
+      { type: "button", class: "btn", title: "Remove this filter", onClick: () => setFilter({ rule: "", criterion: "" }) },
+      h("span", { class: "ellipsis", text: `Only ${label}` }),
+      icon("close", 14),
     );
   }
 
@@ -965,17 +972,17 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
         const title = groupTitle(g);
         const level = st.groupBy === "wcag" ? R.wcagCriterion(g.key)?.level : null;
         const worst = IMPACTS[g.worst];
+        // Said once in the heading when every row has the same kind; else on each row.
+        const kind = g.items.every((f) => f.kind === g.items[0].kind) ? g.items[0].kind : null;
         replaceChildren(
           toggle,
-          h("span", { class: `a11y-chevron${collapsed ? " is-collapsed" : ""}`, "aria-hidden": "true" }, icon("chevronDown", 12)),
-          h("span", { class: `a11y-dot impact-${worst}`, title: `Worst impact: ${IMPACT_LABEL[worst]}`, "aria-hidden": "true" }),
-          ellipsis(title, "a11y-group-title"),
-          st.groupBy === "rule" ? h("span", { class: "a11y-group-id mono", text: g.key }) : null,
-          level ? h("span", { class: "chip chip-tiny", text: level }) : null,
-          h("span", { class: "segment-count a11y-group-count", text: String(g.items.length) }),
+          h("span", { class: `a11y-chevron${collapsed ? " is-collapsed" : ""}`, "aria-hidden": "true" }, icon("chevronDown", 14)),
+          h("span", { class: "a11y-group-title", text: title }),
+          h("span", { class: "a11y-group-facts" }, level ? h("span", { text: `Level ${level}` }) : null, impactLabel(worst), kind ? kindLabel(kind) : null),
+          h("span", { class: "a11y-group-count num", text: String(g.items.length) }),
         );
         toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-        toggle.setAttribute("aria-label", `${title}, ${pluralize(g.items.length, "finding")}${collapsed ? ", collapsed" : ""}`);
+        toggle.setAttribute("aria-label", `${title}, ${IMPACT_LABEL[worst]} impact, ${kind ? `${KIND_LABEL[kind].toLowerCase()}, ` : ""}${pluralize(g.items.length, "finding")}${collapsed ? ", collapsed" : ""}`);
         list.setAttribute("aria-label", title);
         list.hidden = collapsed;
         // Large groups show the first GROUP_PAGE rows (plus the selected one) until "Show all".
@@ -991,20 +998,16 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
           rows,
           (f) => f.id,
           () => {
-            const li = h("li", { role: "option", class: "a11y-item" });
-            li.append(
-              h("span", { class: "sev-bar", "aria-hidden": "true" }),
-              h(
-                "div",
-                { class: "item-main" },
-                h("div", { class: "item-row" }, h("span", { class: "item-title ellipsis" }), h("span", { class: "a11y-item-badges" })),
-                h("div", { class: "item-row a11y-item-where" }, h("span", { class: "a11y-item-name ellipsis" }), h("span", { class: "item-source ellipsis mono" })),
-              ),
+            const li = h(
+              "li",
+              { role: "option", class: "list-item" },
+              h("div", { class: "item-row" }, h("span", { class: "item-title ellipsis" }), h("span", { class: "item-value" })),
+              h("div", { class: "item-row item-sub" }, h("span", { class: "a11y-item-name ellipsis" }), h("span", { class: "item-source ellipsis mono" })),
             );
             li.addEventListener("click", () => select(li.dataset.id));
             return li;
           },
-          (li, f) => updateItem(li, f),
+          (li, f) => updateItem(li, f, !kind),
         );
       },
     );
@@ -1021,9 +1024,8 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
 
   const findingTitle = (f) => (st.groupBy === "rule" ? f.snippet || f.selector : cleanMessage(f.message) || f.ruleId);
 
-  function updateItem(li, f) {
+  function updateItem(li, f, showKind) {
     li.dataset.id = f.id;
-    li.className = `a11y-item impact-${f.impact} kind-${f.kind}`;
     li.setAttribute("aria-selected", f.id === st.selectedId ? "true" : "false");
     const title = li.querySelector(".item-title");
     const msg = cleanMessage(f.message) || f.ruleId;
@@ -1031,13 +1033,13 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     setText(title, text);
     title.title = text;
     title.classList.toggle("mono", st.groupBy === "rule");
-    const badges = li.querySelector(".a11y-item-badges");
+    const badges = li.querySelector(".item-value");
     const also = st.groupBy === "wcag" ? otherCriteria(f) : [];
     replaceChildren(
       badges,
-      also.length ? h("span", { class: "chip chip-tiny a11y-also", title: also.map((c) => `${c} ${wcagTitle(c)}`).join("\n"), text: `also ${also.join(", ")}` }) : null,
-      f.count > 1 ? h("span", { class: "a11y-badge num", text: `×${f.count}` }) : null,
-      h("span", { class: `a11y-kind kind-${f.kind}`, text: KIND_LABEL[f.kind] }),
+      also.length ? h("span", { class: "a11y-also", title: also.map((c) => `${c} ${wcagTitle(c)}`).join("\n"), text: `also ${also.join(", ")}` }) : null,
+      f.count > 1 ? h("span", { class: "num", text: `${f.count}×` }) : null,
+      showKind ? kindLabel(f.kind) : null,
     );
     // Row differentiator: what the element says (identical snippets for different elements, e.g.
     // 200 low-contrast links), then its selector.
@@ -1062,29 +1064,35 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
       detail,
       h(
         "div",
-        { class: "detail a11y-detail" },
+        { class: "detail" },
         h(
           "header",
           { class: "detail-head" },
           h("h2", { class: "detail-title", text: cleanMessage(f.message) || rule?.title || f.ruleId }),
           h(
+            "p",
+            { class: "detail-sub" },
+            kindLabel(f.kind),
+            impactLabel(f.impact),
+            crits.map((c) => h("span", { title: wcagTitle(c), text: `WCAG ${c} ${R.wcagCriterion(c)?.level || ""}` })),
+            f.bestPractice ? h("span", { text: "Best practice" }) : null,
+            f.count > 1 ? h("span", { text: `${f.count} times on this element` }) : null,
+          ),
+          h(
             "div",
-            { class: "chips" },
-            h("span", { class: `chip a11y-impact-chip impact-${f.impact}`, text: IMPACT_LABEL[f.impact] }),
-            h("span", { class: `chip a11y-kind-chip kind-${f.kind}`, text: KIND_LABEL[f.kind] }),
-            crits.map((c) => h("span", { class: "chip", title: wcagTitle(c), text: `WCAG ${c} · ${R.wcagCriterion(c)?.level || ""}` })),
-            f.bestPractice ? h("span", { class: "chip", text: "Best practice" }) : null,
-            f.count > 1 ? h("span", { class: "chip", text: `${f.count}× on this element` }) : null,
+            { class: "actions" },
+            h("button", { type: "button", class: "btn", disabled: readOnly, title: readOnly ? "Not available for an imported bundle" : null, onClick: () => inspectFinding(f) }, glyph("inspect", 14), h("span", { text: "Inspect in Elements" })),
+            h("button", { type: "button", class: "btn", disabled: readOnly, title: readOnly ? "Not available for an imported bundle" : null, onClick: () => highlightFinding(f) }, glyph("target", 14), h("span", { text: "Highlight on page" })),
           ),
         ),
-        f.kind === "review" ? h("p", { class: "caption a11y-review-note", text: "Possible issue: automated checks can't decide this one. Look at the element and confirm whether it meets the requirement." }) : null,
+        f.kind === "review" ? h("p", { class: "note" }, icon("info", 14), h("span", { text: "Automated checks can't decide this one. Look at the element and confirm whether it meets the requirement." })) : null,
         h(
           "div",
           { class: "block" },
           h("h3", { text: "How to fix" }),
-          h("p", { class: "a11y-help", text: f.help || rule?.help || "—" }),
-          rule?.description ? h("p", { class: "caption muted a11y-rule-desc", text: rule.description }) : null,
-          f.detail ? h("p", { class: "caption a11y-detail-note" }, h("span", { class: "muted", text: "Detail: " }), h("span", { class: "mono", text: f.detail })) : null,
+          h("p", { text: f.help || rule?.help || "—" }),
+          rule?.description ? h("p", { class: "caption", text: rule.description }) : null,
+          f.detail ? h("p", { class: "caption" }, "Detail: ", h("span", { class: "mono", text: f.detail })) : null,
         ),
         crits.length
           ? h(
@@ -1093,9 +1101,9 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
               h("h3", { text: "WCAG" }),
               h(
                 "ul",
-                { class: "a11y-wcag-links" },
+                null,
                 crits.map((c) =>
-                  h("li", null, h("a", { class: "btn-link a11y-wcag-link", href: wcagUrl(c), target: "_blank", rel: "noopener noreferrer" }, h("span", { text: `Understanding ${c} ${wcagTitle(c)} (Level ${R.wcagCriterion(c)?.level || "?"})` }), glyph("external", 12))),
+                  h("li", null, h("a", { class: "btn-link", href: wcagUrl(c), target: "_blank", rel: "noopener noreferrer" }, h("span", { text: `Understanding ${c} ${wcagTitle(c)} (Level ${R.wcagCriterion(c)?.level || "?"})` }), glyph("external", 14))),
                 ),
               ),
             )
@@ -1104,22 +1112,11 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
           "div",
           { class: "block" },
           h("h3", { text: "Element" }),
-          f.name ? h("p", { class: "caption a11y-detail-name" }, h("span", { class: "muted", text: "Text: " }), h("span", { text: `“${f.name}”` })) : null,
-          h("pre", { class: "code a11y-snippet" }, h("code", { text: f.snippet || "—" })),
+          f.name ? h("p", { class: "a11y-text", text: `“${f.name}”` }) : null,
+          h("pre", { class: "code" }, h("code", { text: f.snippet || "—" })),
+          h("pre", { class: "code" }, h("code", { text: where })),
         ),
-        h(
-          "div",
-          { class: "block" },
-          h("h3", { text: "Selector" }),
-          h("div", { class: "a11y-selector" }, h("code", { class: "mono a11y-selector-text", title: where, text: where })),
-          h(
-            "div",
-            { class: "detail-actions" },
-            h("button", { type: "button", class: "btn btn-accent", disabled: readOnly, title: readOnly ? "Not available for an imported bundle" : null, onClick: () => inspectFinding(f) }, glyph("inspect", 14), h("span", { text: "Inspect in Elements" })),
-            h("button", { type: "button", class: "btn", disabled: readOnly, title: readOnly ? "Not available for an imported bundle" : null, onClick: () => highlightFinding(f) }, glyph("target", 14), h("span", { text: "Highlight on page" })),
-          ),
-        ),
-        h("div", { class: "block block-meta" }, h("h3", { text: "Rule" }), h("dl", { class: "kv" }, kv("Rule", f.ruleId), kv("Requirement", rule?.title || f.message), kv("Finding id", f.id))),
+        h("div", { class: "block" }, h("h3", { text: "Rule" }), h("dl", { class: "kv" }, kv("Rule", f.ruleId), kv("Requirement", rule?.title || f.message), kv("Finding id", f.id))),
       ),
     );
   }
@@ -1135,7 +1132,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     const summary = h(
       "div",
       { class: "a11y-cov-summary" },
-      h("h2", { class: "a11y-cov-title", text: `${R.standardLabel(std)} · ${pluralize(cov.length, "success criterion", "success criteria")}` }),
+      h("h2", { class: "a11y-cov-title", text: `${R.standardLabel(std)}: ${pluralize(cov.length, "success criterion", "success criteria")}` }),
       h(
         "div",
         { class: "a11y-cov-stats" },
@@ -1144,7 +1141,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
         stat("passed", n("passed"), "passed automated checks"),
         stat("untested", n("untested"), "have no automated check"),
       ),
-      h("p", { class: "caption muted", text: "“Passed” means no automated rule found a problem — it does not prove conformance. Criteria without automated checks need manual testing." }),
+      h("p", { class: "caption", text: "“Passed” means no automated rule found a problem. It does not prove conformance. Criteria without automated checks need manual testing." }),
     );
     const rows = cov.map((c) =>
       h(
@@ -1153,14 +1150,14 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
         h(
           "button",
           { type: "button", class: "a11y-cov-btn", disabled: c.errors + c.reviews === 0, title: c.errors + c.reviews ? "Show the findings for this criterion" : null, onClick: () => showIssues({ criterion: c.num }) },
-          h("span", { class: `a11y-status-dot status-${c.status}`, "aria-hidden": "true" }),
+          h("span", { class: `dot status-${c.status}`, "aria-hidden": "true" }),
           h("span", { class: "a11y-cov-num mono", text: c.num }),
           ellipsis(c.name, "a11y-cov-name"),
-          h("span", { class: "chip chip-tiny", text: c.level }),
-          c.version !== "2.0" ? h("span", { class: "chip chip-tiny a11y-cov-ver", text: `new in ${c.version}` }) : null,
+          h("span", { class: "a11y-cov-level", text: c.level }),
+          c.version !== "2.0" ? h("span", { class: "a11y-cov-ver", text: `new in ${c.version}` }) : null,
           h("span", { class: "spacer" }),
-          h("span", { class: `a11y-status status-${c.status}`, text: c.status === "failing" ? `Failing · ${c.errors}` : c.status === "review" ? `Needs review · ${c.reviews}` : STATUS_LABEL[c.status] }),
-          h("span", { class: "a11y-cov-rules caption muted", text: c.rules.length ? pluralize(c.rules.length, "rule") : "" }),
+          h("span", { class: `a11y-status status-${c.status}`, text: c.status === "failing" ? `Failing, ${c.errors}` : c.status === "review" ? `Needs review, ${c.reviews}` : STATUS_LABEL[c.status] }),
+          h("span", { class: "a11y-cov-rules num", text: c.rules.length ? pluralize(c.rules.length, "rule") : "" }),
         ),
       ),
     );
@@ -1175,7 +1172,7 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     const summary = h(
       "div",
       { class: "a11y-cov-summary" },
-      h("h2", { class: "a11y-cov-title", text: `${pluralize(rules.length, "rule")} in ${R.standardLabel(std)}${std.bestPractices ? " (with best practices)" : ""} · ${RULE_COUNT} in total` }),
+      h("h2", { class: "a11y-cov-title", text: `${pluralize(rules.length, "rule")} in ${R.standardLabel(std)}${std.bestPractices ? " (with best practices)" : ""}, ${RULE_COUNT} in total` }),
       h("div", { class: "a11y-cov-stats" }, stat("failing", n("failing"), "failing"), stat("review", n("review"), "need review"), stat("passed", n("passed"), "passed"), stat("unchecked", n("unchecked"), "not checked on this page")),
     );
     const rows = rules.map(({ rule, status, findings }) =>
@@ -1185,11 +1182,11 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
         h(
           "button",
           { type: "button", class: "a11y-cov-btn a11y-rule-btn", disabled: findings === 0, title: rule.description, onClick: () => showIssues({ rule: rule.id }) },
-          h("span", { class: `a11y-status-dot status-${status}`, "aria-hidden": "true" }),
-          h("span", { class: "a11y-rule-main" }, ellipsis(rule.title, "a11y-cov-name"), h("span", { class: "a11y-rule-id mono caption muted", text: rule.id })),
+          h("span", { class: `dot status-${status}`, "aria-hidden": "true" }),
+          h("span", { class: "a11y-rule-main" }, ellipsis(rule.title, "a11y-cov-name"), h("span", { class: "a11y-rule-id mono", text: rule.id })),
           h("span", { class: "spacer" }),
-          rule.wcag.length ? rule.wcag.map((w) => h("span", { class: "chip chip-tiny", title: wcagTitle(w.criterion), text: `${w.criterion} ${w.level}` })) : h("span", { class: "chip chip-tiny", text: "Best practice" }),
-          h("span", { class: `a11y-status status-${status}`, text: status === "failing" || status === "review" ? `${STATUS_LABEL[status]} · ${findings}` : STATUS_LABEL[status] }),
+          h("span", { class: "a11y-cov-level num", title: rule.wcag.map((w) => `${w.criterion} ${wcagTitle(w.criterion)}`).join("\n"), text: rule.wcag.length ? rule.wcag.map((w) => `${w.criterion} ${w.level}`).join(", ") : "Best practice" }),
+          h("span", { class: `a11y-status status-${status}`, text: status === "failing" || status === "review" ? `${STATUS_LABEL[status]}, ${findings}` : STATUS_LABEL[status] }),
         ),
       ),
     );
@@ -1201,16 +1198,16 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
     return emptyState({
       iconName: "check",
       title: "Audit this page for accessibility",
-      body: `Checks ${RULE_COUNT} accessibility rules against the live DOM — computed names, real visibility, focusability and color contrast — for ${R.standardLabel(st.standard)}. Form values never leave the page.`,
-      action: h("button", { type: "button", class: "btn btn-accent", onClick: () => scan({ reset: true }) }, icon("play", 14), h("span", { text: "Run audit" })),
+      body: `Checks ${RULE_COUNT} accessibility rules against the live DOM (computed names, visibility, focusability, color contrast) for ${R.standardLabel(st.standard)}. Form values are not read into the results.`,
+      action: h("button", { type: "button", class: "btn btn-primary", onClick: () => scan({ reset: true }) }, h("span", { text: "Run audit" })),
     });
   }
 
   function importedState() {
     return emptyState({
       iconName: "import",
-      title: "Accessibility audits run live — return to live to scan",
-      body: "This imported bundle doesn't include accessibility results.",
+      title: "No accessibility audit in this bundle",
+      body: "Return to live to audit the inspected page.",
       action: ctx.store ? h("button", { type: "button", class: "btn", text: "Return to live", onClick: () => ctx.store.clearImported() }) : null,
     });
   }
@@ -1222,10 +1219,10 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
       body: h(
         "div",
         { class: "empty-body" },
-        h("p", { class: "mono a11y-error-text", text: st.error }),
-        h("p", { class: "caption muted", text: "DevTools can't run scripts on chrome:// pages, the Chrome Web Store or other extensions' pages. Reload the page and try again." }),
+        h("p", { class: "mono", text: st.error }),
+        h("p", { class: "caption", text: "DevTools can't run scripts on chrome:// pages, the Chrome Web Store or other extensions' pages. Reload the page and try again." }),
       ),
-      action: h("button", { type: "button", class: "btn btn-accent", onClick: () => scan({ reset: true }) }, icon("refresh", 14), h("span", { text: "Try again" })),
+      action: h("button", { type: "button", class: "btn btn-primary", onClick: () => scan({ reset: true }) }, icon("refresh", 14), h("span", { text: "Try again" })),
     });
   }
 
@@ -1267,29 +1264,21 @@ export function createAccessibilityView(ctx = {}, deps = {}) {
 
 // ── Small render helpers ─────────────────────────────────────────────────────────────────────────
 
-function scoreRing(score, busy) {
-  const r = 26;
-  const c = 2 * Math.PI * r;
-  const grade = busy && score === null ? "none" : gradeForScore(score);
-  return s(
-    "svg",
-    { class: `score-ring a11y-ring grade-${grade}`, viewBox: "0 0 64 64", width: 64, height: 64, role: "img", "aria-label": `Accessibility score ${score ?? "not available"}` },
-    s("circle", { class: "ring-track", cx: 32, cy: 32, r, fill: "none", "stroke-width": 6 }),
-    score === null || score === 0 ? null : s("circle", { class: "ring-value", cx: 32, cy: 32, r, fill: "none", "stroke-width": 6, "stroke-linecap": "round", "stroke-dasharray": `${(score / 100) * c} ${c}`, transform: "rotate(-90 32 32)" }),
-    s("text", { class: "ring-text a11y-ring-text", x: 32, y: 37, "text-anchor": "middle", text: score === null ? "—" : String(score) }),
-  );
+/** Impact as a dot plus its word (never colour alone). */
+function impactLabel(impact) {
+  return h("span", { class: `sev impact-${impact}` }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { text: IMPACT_LABEL[impact] }));
 }
 
-function countPill(kind, n, many, one) {
-  return h("span", { class: `a11y-count kind-${kind}` }, h("strong", { class: "num", text: String(n) }), h("span", { text: ` ${n === 1 ? one : many}` }));
+function kindLabel(kind) {
+  return h("span", { class: `a11y-kind kind-${kind}`, text: KIND_LABEL[kind] });
+}
+
+function count(kind, n, many, one) {
+  return h("span", { class: `a11y-count ${n ? `kind-${kind}` : ""}` }, h("strong", { class: "num", text: String(n) }), ` ${n === 1 ? one : many}`);
 }
 
 function stat(status, n, label) {
-  return h("span", { class: `a11y-stat status-${status}` }, h("span", { class: `a11y-status-dot status-${status}`, "aria-hidden": "true" }), h("strong", { class: "num", text: String(n) }), h("span", { text: ` ${label}` }));
-}
-
-function placeholder(text) {
-  return h("div", { class: "detail-placeholder" }, glyph("person", 24), h("p", { text }), h("p", { class: "caption muted", text: "↑/↓ to move · Enter to select · / to search" }));
+  return h("span", { class: "a11y-stat" }, h("span", { class: `dot status-${status}`, "aria-hidden": "true" }), h("span", null, h("strong", { class: "num", text: String(n) }), ` ${label}`));
 }
 
 function kv(k, v) {

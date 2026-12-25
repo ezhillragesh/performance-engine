@@ -166,14 +166,6 @@ export function niceTicks(min, max, targetCount = 6) {
   return { step, ticks };
 }
 
-export function statusClass(status) {
-  if (!isNum(status) || status === 0) return "error";
-  if (status >= 500) return "error";
-  if (status >= 400) return "warn";
-  if (status >= 300) return "redirect";
-  return "ok";
-}
-
 export function gradeLabel(grade) {
   if (grade === "good") return "Good";
   if (grade === "needs-improvement") return "Needs improvement";
@@ -188,4 +180,81 @@ export function gradeFromScore(score) {
 
 export function pluralize(n, one, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** Confidence as a word plus percent: "High, 88%". */
+export function confidenceText(confidence) {
+  const pct = Math.round((isNum(confidence) ? confidence : 0) * 100);
+  return `${pct >= 75 ? "High" : pct >= 50 ? "Medium" : "Low"}, ${pct}%`;
+}
+
+const EVIDENCE_KINDS = { measurement: "Measured", correlation: "Same trace", budget: "Budget", heuristic: "Inferred" };
+
+/** What an evidence item rests on, in words. Matches by time only are never presented as causal. */
+export function evidenceKindLabel(ev) {
+  if (ev.value === "time" || ev.value === "time-window" || /time|overlap/.test(ev.kind)) return "Overlaps in time";
+  if (ev.kind === "correlation" && ev.value !== "trace") return "Correlated";
+  return EVIDENCE_KINDS[ev.kind] || capitalize(String(ev.kind).replace(/-/g, " "));
+}
+
+/** Value column of an evidence item; "" when the value only restates the kind ("trace", "time"). */
+export function evidenceValueText(ev) {
+  if (ev.value === "trace" || ev.value === "time" || ev.value === "time-window") return "";
+  return ev.value === "unknown" ? "Unknown" : formatValue(ev.value, ev.unit);
+}
+
+// The measurement each rule's message leads with: evidence label (prefix), what it is, unit word.
+const HEADLINES = {
+  "slow-interaction": ["Interaction latency", "to next frame"],
+  "interaction-render-latency": ["Input to first render", "to first render"],
+  "long-task": ["Longest main-thread task", "longest task"],
+  "network-blocking-render": ["Request duration", "waiting"],
+  "slow-component": ["Slowest render", "slowest render"],
+  "interaction-induced-render-burst": ["Renders within", "", "render"],
+  "keystroke-render-loop": ["Renders within", "", "render"],
+  "state-thrashing": ["Consecutive renders", "", "render"],
+  "wasted-render": ["Re-renders with no", "", "re-render"],
+};
+
+/** The number the insight's message leads with: { text: "278 ms", what: "to next frame" }, or null. */
+export function insightHeadline(insight) {
+  const [label, what, noun] = HEADLINES[insight.issueType] || [];
+  const ev = insight.issueType === "budget-exceeded" ? insight.evidence.find((e) => e.kind === "budget") : label && insight.evidence.find((e) => e.label.startsWith(label));
+  if (!ev || !isNum(ev.value)) return null;
+  return noun ? { text: pluralize(ev.value, noun), what: "" } : { text: formatValue(ev.value, ev.unit), what: what ?? "measured" };
+}
+
+/** The delay figure, labelled for what it is: "269 ms blocking", "~27 ms estimated". */
+export function delayText(insight) {
+  const ms = formatMs(insight.impact.estimatedDelayMs);
+  if (insight.metadata?.impactEstimated) return `~${ms} estimated`;
+  const over = insight.issueType === "slow-interaction" && insightHeadline(insight)?.text !== ms; // engines before 0.5 report the part over budget
+  return `${ms} ${over ? "over budget" : DELAY_WORDS[insight.issueType] || "delay"}`;
+}
+const DELAY_WORDS = {
+  "slow-interaction": "to next frame",
+  "interaction-render-latency": "to first render",
+  "long-task": "blocking",
+  "network-blocking-render": "waiting",
+  "slow-component": "over budget",
+  "budget-exceeded": "over budget",
+  "interaction-induced-render-burst": "rendering",
+  "keystroke-render-loop": "rendering",
+  "state-thrashing": "rendering",
+  "wasted-render": "rendering",
+};
+
+/** Every figure of an insight, each labelled and none repeated. */
+export function insightFigures(insight) {
+  const { impact, metadata: m = {} } = insight;
+  const head = insightHeadline(insight);
+  const out = head ? [`${head.text} ${head.what}`.trim()] : [];
+  if (impact.estimatedDelayMs > 0) out.push(delayText(insight));
+  if (isNum(impact.renderCostMs) && !m.renderCostUnknown) out.push(`${formatMs(impact.renderCostMs)} rendering`);
+  return [...new Set(out)];
+}
+
+/** Milliseconds from the start of a request to its response headers, or null when not recorded. */
+export function timeToHeaders(e) {
+  return isNum(e.responseStart) && e.responseStart >= e.timestamp ? e.responseStart - e.timestamp : null;
 }

@@ -4,17 +4,24 @@ import {
   humanizeIssueType,
   humanizeCategory,
   capitalize,
+  confidenceText,
+  delayText,
+  evidenceKindLabel,
+  evidenceValueText,
+  insightFigures,
+  insightHeadline,
   formatMs,
   formatValue,
-  formatPct,
   formatAgo,
   formatClock,
   formatWallTime,
   isNum,
+  pluralize,
   shortId,
   SEVERITIES,
 } from "../format.js";
 import { filterInsights, evidenceEventIds } from "../derive.js";
+import { waterfall } from "./waterfall.js";
 
 const SORTS = [
   { value: "severity", label: "Severity" },
@@ -22,6 +29,7 @@ const SORTS = [
   { value: "confidence", label: "Confidence" },
   { value: "recent", label: "Recent" },
 ];
+const DETAIL_SPANS = 8; // rows of the trace shown inline; "Open trace" has all of them
 
 export function createInsightsView(ctx) {
   const { store } = ctx;
@@ -43,10 +51,10 @@ export function createInsightsView(ctx) {
   );
   const search = searchField({ placeholder: "Filter insights", label: "Filter insights", value: ui().search, onInput: (v) => setUi({ search: v }) });
 
-  const list = h("ul", { class: "insight-list", role: "listbox", "aria-label": "Insights", tabIndex: -1 });
+  const list = h("ul", { class: "item-list", role: "listbox", "aria-label": "Insights", tabIndex: -1 });
   const listWrap = h("div", { class: "pane pane-list" });
-  const listStatus = h("div", { class: "list-status caption" });
-  const detail = h("div", { class: "pane pane-detail", "aria-live": "polite" });
+  const listStatus = h("div", { class: "list-status" });
+  const detail = h("div", { class: "pane pane-detail", role: "region", "aria-label": "Selected insight" });
 
   listKeyNav(list, {
     itemSelector: "li[role=option]",
@@ -57,13 +65,14 @@ export function createInsightsView(ctx) {
   const el = h(
     "section",
     { class: "view view-insights", "aria-label": "Insights" },
-    h("div", { class: "filterbar" }, sevControl.el, categorySelect, sortSelect, search.el),
+    h("div", { class: "filterbar" }, sevControl.el, search.el, categorySelect, sortSelect),
     h("div", { class: "split" }, listWrap, detail),
   );
 
   let lastDetailKey = "";
+  let lastDetailId = null;
 
-  function render(topic) {
+  function render() {
     const data = store.data;
     const u = ui();
     sevControl.set(u.severity);
@@ -91,6 +100,10 @@ export function createInsightsView(ctx) {
     }
 
     const visible = filterInsights(present, u);
+    // Something is always selected: the user's choice while it is listed (or after the engine stopped
+    // reporting it), else the first item. It stays put when later updates reorder the list.
+    const chosen = data.history.get(u.selectedId);
+    if (!chosen || (chosen.present && !visible.includes(chosen))) u.selectedId = visible[0]?.insight.id ?? null;
     const hiddenCount = present.length - visible.length;
 
     if (present.length === 0) {
@@ -106,8 +119,8 @@ export function createInsightsView(ctx) {
               iconName: "lightbulb",
               title: "No insights yet",
               body: store.limited
-                ? "Insights from DevTools data (slow interactions, long tasks, slow requests, budgets) appear here. Render and causal insights need the engine."
-                : "Interact with the page — insights appear when the analyzer finds a causal performance issue.",
+                ? "Slow interactions, long tasks, slow requests and exceeded budgets appear here. Insights about React renders need the engine."
+                : "Use the page. An insight appears here when an interaction, request or render is slower than its budget.",
             }),
       );
     } else {
@@ -147,13 +160,17 @@ export function createInsightsView(ctx) {
       if (!hasStop && items[0]) items[0].tabIndex = 0;
     }
 
-    // Detail pane: keyed by selection + entry freshness so typing in filters doesn't rebuild it.
+    // Rebuilt only when its content changed, so focus and scroll survive the engine's updates.
     const entry = u.selectedId ? data.history.get(u.selectedId) : null;
-    const key = entry ? `${entry.insight.id}|${entry.sig}|${entry.present}|${entry.occurrences}|${entry.lastSeen}` : `none|${present.length}`;
-    if (key !== lastDetailKey || topic === "data") {
-      lastDetailKey = key;
-      renderDetail(entry);
-    }
+    const trace = entry ? data.snapshot.tracesById.get(entry.insight.traceId) : null;
+    const i = entry?.insight;
+    const key = entry ? [i.id, i.severity, i.confidence, i.impact.estimatedDelayMs, i.evidence.length, entry.sig, entry.present, entry.occurrences, trace?.end, trace?.spans.length].join("|") : `none|${visible.length}`;
+    if (key === lastDetailKey) return;
+    lastDetailKey = key;
+    const isNew = i?.id !== lastDetailId;
+    lastDetailId = i?.id ?? null;
+    renderDetail(entry, trace, isNew);
+    if (isNew) detail.scrollTop = 0;
   }
 
   function syncCategories(present, selected) {
@@ -167,83 +184,82 @@ export function createInsightsView(ctx) {
     categorySelect.value = selected;
   }
 
-  function renderDetail(entry) {
-    if (!entry) {
-      replaceChildren(
-        detail,
-        h("div", { class: "detail-placeholder" }, icon("lightbulb", 24), h("p", { text: "Select an insight to see its cause, evidence and fix." }), h("p", { class: "caption muted", text: "↑/↓ to move · Enter to select · / to search" })),
-      );
-      return;
-    }
+  function renderDetail(entry, trace, isNew) {
+    if (!entry) return void replaceChildren(detail);
     const i = entry.insight;
-    const snap = store.data.snapshot;
-    const timeOrigin = snap?.timeOrigin ?? store.data.hello?.timeOrigin;
     const m = i.metadata || {};
-    const canTimeline = !!(i.traceId || isNum(m.timeWindowStart) || evidenceEventIds(i).size);
+    const canTimeline = !!(trace || isNum(m.timeWindowStart) || evidenceEventIds(i).size);
+    const timelineBtn = () => h("button", { type: "button", class: "btn", disabled: !canTimeline, onClick: () => ctx.actions.showInsightInTimeline(i) }, icon("timeline", 14), h("span", { text: "Show in timeline" }));
+    const copyBtn = copyButton({ label: "Copy as Markdown", title: "Copy an issue-ready Markdown report of this insight", getText: () => insightMarkdown(entry, ctx.actions.reportContext()) });
 
     replaceChildren(
       detail,
       h(
-        "div",
+        "article",
         { class: "detail" },
         h(
           "header",
           { class: "detail-head" },
-          h("h2", { class: "detail-title", text: humanizeIssueType(i.issueType) }),
-          h("div", { class: "chips" },
-            h("span", { class: `chip sev-chip sev-${i.severity}`, text: capitalize(i.severity) }),
-            h("span", { class: "chip", text: humanizeCategory(i.category) }),
-            entry.present ? null : h("span", { class: "chip chip-gone", title: "The engine no longer reports this insight", text: "No longer present in current window" }),
-          ),
-          h("p", { class: "detail-source" }, h("span", { class: "caption", text: "Source" }), ellipsis(i.source, "mono")),
-        ),
-        i.message ? h("p", { class: "detail-message", text: i.message }) : null,
-        h(
-          "div",
-          { class: "detail-actions" },
-          h("button", { type: "button", class: "btn btn-accent", disabled: !canTimeline, onClick: () => ctx.actions.showInsightInTimeline(i) }, icon("timeline", 14), h("span", { text: "Show in timeline" })),
-          i.traceId && snap?.tracesById.has(i.traceId)
-            ? h("button", { type: "button", class: "btn", onClick: () => ctx.actions.openTrace(i.traceId) }, icon("waterfall", 14), h("span", { text: "Open trace" }))
-            : null,
-          copyButton({ label: "Copy as Markdown", title: "Copy an issue-ready Markdown report of this insight", getText: () => insightMarkdown(entry, ctx.actions.reportContext()) }),
-        ),
-        h(
-          "div",
-          { class: "detail-grid" },
-          block("Cause", i.cause || "—"),
-          block("Suggested fix", i.possibleFix || "—"),
-          h("div", { class: "block" }, h("h3", { text: "Confidence" }), meter(i.confidence)),
+          h("h2", { class: "detail-title", text: i.message || humanizeIssueType(i.issueType) }),
           h(
-            "div",
-            { class: "block" },
-            h("h3", { text: "Impact" }),
-            h("p", { class: "num impact" }, h("strong", { text: formatMs(i.impact.estimatedDelayMs) }), h("span", { class: "muted", text: " est. delay" })),
-            isNum(i.impact.renderCostMs) ? h("p", { class: "num caption", text: `${formatMs(i.impact.renderCostMs)} render cost` }) : null,
+            "p",
+            { class: "detail-sub" },
+            severityLabel(i.severity),
+            h("span", { text: humanizeIssueType(i.issueType) }),
+            insightFigures(i).map((text) => h("span", { class: "num", text })),
+            entry.present ? null : h("span", { class: "tag", title: "The engine no longer reports this insight", text: "Not in the current window" }),
           ),
+          m.renderCostUnknown ? note("Render cost unknown. This React build reports which components rendered but not how long they took, so the severity comes from the render count.") : null,
+          h("div", { class: "detail-actions" }, trace ? null : timelineBtn(), copyBtn),
         ),
+        trace
+          ? h(
+              "section",
+              { class: "block" },
+              h(
+                "div",
+                { class: "block-head" },
+                h("h3", { text: "Trace" }),
+                timelineBtn(),
+                h("button", { type: "button", class: "btn", onClick: () => ctx.actions.openTrace(trace.traceId) }, icon("waterfall", 14), h("span", { text: "Open trace" })),
+              ),
+              waterfall(trace, { maxRows: DETAIL_SPANS, animate: isNew }),
+            )
+          : null,
+        block("Cause", i.cause || "Not determined."),
+        block("Fix", i.possibleFix || "No suggestion for this insight."),
         evidenceSection(i),
-        h(
-          "div",
-          { class: "block block-meta" },
-          h("h3", { text: "Context" }),
-          h(
-            "dl",
-            { class: "kv" },
-            kv("Seen", `${entry.occurrences}×`),
-            kv("First seen", `${formatClock(entry.firstSeen)} (${formatAgo(Date.now() - entry.firstSeen)})`),
-            kv("Last seen", `${formatClock(entry.lastSeen)} (${formatAgo(Date.now() - entry.lastSeen)})`),
-            isNum(m.timeWindowStart) ? kv("Window", `${formatWallTime(timeOrigin, m.timeWindowStart)} · ${formatMs((m.timeWindowEnd ?? m.timeWindowStart) - m.timeWindowStart)}`) : null,
-            m.interactionType ? kv("Interaction", m.interactionType) : null,
-            m.rootComponent ? kv("Root component", m.rootComponent) : null,
-            isNum(m.renderCount) ? kv("Renders", String(m.renderCount)) : null,
-            i.traceId ? kv("Trace", shortId(i.traceId, 12)) : null,
-            kv("Insight id", i.id),
-          ),
-          m.affectedComponents?.length
-            ? h("div", { class: "chips wrap" }, m.affectedComponents.slice(0, 30).map((c) => h("button", { type: "button", class: "chip chip-button", title: `Filter by ${c}`, text: c, onClick: () => setUi({ search: c }) })))
-            : null,
-        ),
+        block("Confidence", confidenceText(i.confidence)),
+        contextSection(entry),
       ),
+    );
+  }
+
+  function contextSection(entry) {
+    const i = entry.insight;
+    const m = i.metadata || {};
+    const timeOrigin = store.data.snapshot?.timeOrigin ?? store.data.hello?.timeOrigin;
+    return h(
+      "section",
+      { class: "block" },
+      h("h3", { text: "Context" }),
+      h(
+        "dl",
+        { class: "kv" },
+        kv("Source", i.source, "mono"),
+        kv("Category", humanizeCategory(i.category)),
+        kv("Seen", entry.occurrences > 1 ? `${entry.occurrences} times, ${formatClock(entry.firstSeen)} to ${formatClock(entry.lastSeen)}` : `Once, at ${formatClock(entry.firstSeen)}`),
+        isNum(m.timeWindowStart) ? kv("Window", `${formatWallTime(timeOrigin, m.timeWindowStart)}, ${formatMs((m.timeWindowEnd ?? m.timeWindowStart) - m.timeWindowStart)} long`) : null,
+        m.interactionType ? kv("Interaction", m.interactionType) : null,
+        isNum(m.keystrokeCount) ? kv("Keystrokes", String(m.keystrokeCount)) : null,
+        m.rootComponent ? kv("Root component", m.rootComponent, "mono") : null,
+        isNum(m.renderCount) ? kv("Renders", String(m.renderCount)) : null,
+        i.traceId ? kv("Trace", shortId(i.traceId, 12), "mono") : null,
+        kv("Insight id", i.id, "mono"),
+      ),
+      m.affectedComponents?.length
+        ? h("div", { class: "tags" }, m.affectedComponents.slice(0, 30).map((c) => h("button", { type: "button", class: "btn mono", title: `Show insights that mention ${c}`, text: c, onClick: () => setUi({ search: c }) })))
+        : null,
     );
   }
 
@@ -256,15 +272,11 @@ export function createInsightsView(ctx) {
 }
 
 function createItem(entry, setUi) {
-  const li = h("li", { role: "option", class: "insight-item", dataset: { id: entry.insight.id } });
-  li.append(
-    h("span", { class: "sev-bar", "aria-hidden": "true" }),
-    h(
-      "div",
-      { class: "item-main" },
-      h("div", { class: "item-row" }, h("span", { class: "item-title ellipsis" }), h("span", { class: "item-impact num" })),
-      h("div", { class: "item-row" }, h("span", { class: "item-source ellipsis mono" }), h("span", { class: "item-meta caption" })),
-    ),
+  const li = h(
+    "li",
+    { role: "option", class: "list-item", dataset: { id: entry.insight.id } },
+    h("div", { class: "item-row" }, h("span", { class: "item-title ellipsis" }), h("span", { class: "item-value num" })),
+    h("div", { class: "item-row item-sub" }, h("span", { class: "item-sev" }), h("span", { class: "item-source ellipsis mono" }), h("span", { class: "item-meta num" })),
   );
   li.addEventListener("click", () => setUi({ selectedId: li.dataset.id }));
   return li;
@@ -272,90 +284,68 @@ function createItem(entry, setUi) {
 
 function updateItem(li, entry, selectedId, pageNow) {
   const i = entry.insight;
-  li.className = `insight-item sev-${i.severity}`;
-  const selected = i.id === selectedId;
-  li.setAttribute("aria-selected", selected ? "true" : "false");
+  li.setAttribute("aria-selected", i.id === selectedId ? "true" : "false");
   const title = li.querySelector(".item-title");
   setText(title, humanizeIssueType(i.issueType));
   title.title = i.message || humanizeIssueType(i.issueType);
-  setText(li.querySelector(".item-impact"), formatMs(i.impact.estimatedDelayMs));
+  const value = li.querySelector(".item-value");
+  setText(value, insightHeadline(i)?.text ?? delayText(i));
+  value.title = insightFigures(i).join(", ");
+  const sev = li.querySelector(".item-sev");
+  if (sev.dataset.sev !== i.severity) {
+    sev.dataset.sev = i.severity;
+    replaceChildren(sev, severityLabel(i.severity));
+  }
   const src = li.querySelector(".item-source");
   setText(src, i.source);
   src.title = i.source;
   const end = i.metadata?.timeWindowEnd;
   const when = isNum(end) && isNum(pageNow) ? formatAgo(pageNow - end) : formatAgo(Date.now() - entry.lastSeen);
-  setText(li.querySelector(".item-meta"), `${entry.occurrences > 1 ? `seen ${entry.occurrences}× · ` : ""}${when}`);
-  li.setAttribute("aria-label", `${capitalize(i.severity)}: ${humanizeIssueType(i.issueType)} — ${i.source}`);
+  setText(li.querySelector(".item-meta"), when);
+  li.setAttribute("aria-label", `${capitalize(i.severity)}: ${humanizeIssueType(i.issueType)}, ${i.source}, ${insightFigures(i).join(", ")}`);
+}
+
+/** Severity as a dot plus its word (never colour alone). */
+export function severityLabel(severity) {
+  return h("span", { class: `sev sev-${severity}` }, h("span", { class: "dot", "aria-hidden": "true" }), h("span", { text: capitalize(severity) }));
+}
+
+function note(text) {
+  return h("p", { class: "note" }, icon("info", 14), h("span", { text }));
 }
 
 function block(title, text) {
-  return h("div", { class: "block" }, h("h3", { text: title }), h("p", { text }));
+  return h("section", { class: "block" }, h("h3", { text: title }), h("p", { text }));
 }
 
-function kv(k, v) {
-  return [h("dt", { text: k }), h("dd", { title: v }, ellipsis(v))];
-}
-
-function meter(value) {
-  const pct = Math.round((value || 0) * 100);
-  const tone = pct >= 75 ? "good" : pct >= 50 ? "warn" : "bad";
-  return h(
-    "div",
-    { class: "meter-wrap" },
-    h("div", { class: `meter tone-${tone}`, role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct, "aria-label": "Confidence" }, h("span", { class: "meter-fill", style: { width: `${pct}%` } })),
-    h("span", { class: "num meter-label", text: formatPct(pct) }),
-  );
+function kv(k, v, className = "") {
+  return [h("dt", { text: k }), h("dd", { title: v }, ellipsis(v, className))];
 }
 
 function evidenceSection(insight) {
-  const items = insight.evidence;
+  const items = insight.evidence.slice().sort((a, b) => b.weight - a.weight);
   return h(
-    "div",
-    { class: "block block-evidence" },
-    h("h3", null, "Evidence ", h("span", { class: "muted caption", text: items.length ? `${items.length} observation${items.length === 1 ? "" : "s"}` : "" })),
+    "section",
+    { class: "block" },
+    h("h3", { text: "Evidence" }),
     items.length
       ? h(
           "ul",
           { class: "evidence-list" },
-          items
-            .slice()
-            .sort((a, b) => b.weight - a.weight)
-            .map((ev) => {
-              const numeric = typeof ev.value === "number";
-              const hasThreshold = numeric && isNum(ev.threshold) && ev.threshold > 0;
-              const over = hasThreshold && ev.value > ev.threshold;
-              let bar = null;
-              if (hasThreshold) {
-                const scale = Math.max(ev.value, ev.threshold) * 1.15;
-                bar = h(
-                  "div",
-                  { class: `ev-bar ${over ? "over" : "under"}`, title: `${formatValue(ev.value, ev.unit)} vs limit ${formatValue(ev.threshold, ev.unit)}` },
-                  h("span", { class: "ev-fill", style: { width: `${(ev.value / scale) * 100}%` } }),
-                  h("span", { class: "ev-threshold", style: { left: `${(ev.threshold / scale) * 100}%` } }),
-                );
-              }
-              return h(
-                "li",
-                { class: `evidence kind-${ev.kind}` },
-                h(
-                  "div",
-                  { class: "ev-row" },
-                  h("span", { class: "ev-kind", title: capitalize(ev.kind), text: ev.kind[0].toUpperCase() }),
-                  ellipsis(ev.label, "ev-label"),
-                  h("span", { class: `ev-value num ${over ? "text-bad" : ""}`, text: formatValue(ev.value, ev.unit) }),
-                ),
-                bar
-                  ? h("div", { class: "ev-compare" }, bar, h("span", { class: "caption num", text: `limit ${formatValue(ev.threshold, ev.unit)}` }))
-                  : null,
-                h(
-                  "div",
-                  { class: "ev-foot caption" },
-                  h("span", { class: "ev-weight", title: "Contribution to confidence" }, h("span", { class: "weight-bar" }, h("span", { style: { width: `${Math.round(ev.weight * 100)}%` } })), h("span", { class: "num", text: `weight ${ev.weight.toFixed(2)}` })),
-                  ev.eventIds?.length ? h("span", { class: "muted", text: `${ev.eventIds.length} event${ev.eventIds.length === 1 ? "" : "s"}` }) : null,
-                ),
-              );
-            }),
+          items.map((ev) => {
+            const limited = isNum(ev.value) && isNum(ev.threshold) && ev.threshold > 0;
+            const over = limited && ev.value > ev.threshold;
+            const facts = [evidenceKindLabel(ev), ev.eventIds?.length ? pluralize(ev.eventIds.length, "event") : null].filter(Boolean);
+            return h(
+              "li",
+              { class: "evidence" },
+              h("span", { class: "ev-label", text: ev.label }),
+              h("span", { class: ["ev-value num", over ? "text-bad" : ""], text: evidenceValueText(ev) }),
+              h("span", { class: "ev-facts", text: facts.join(", ") }),
+              h("span", { class: "ev-limit num", text: limited ? `limit ${formatValue(ev.threshold, ev.unit)}` : "" }),
+            );
+          }),
         )
-      : h("p", { class: "caption muted", text: "The engine did not attach evidence to this insight." }),
+      : h("p", { class: "caption", text: "The engine did not attach evidence to this insight." }),
   );
 }

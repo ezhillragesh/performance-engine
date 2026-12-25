@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Perf Intelligence DevTools",
-  "short_name": "Perf Intelligence",
+  "name": "performance-engine DevTools",
+  "short_name": "performance-engine",
   "version": "0.4.2",
-  "description": "Explains slow clicks: causal traces from interaction to requests and React renders, insights, Web Vitals, a11y audit.",
+  "description": "Explains slow clicks: traces from interaction to requests and React renders, with cause and fix. Web Vitals, accessibility audit.",
   "homepage_url": "https://github.com/ezhillragesh/performance-engine",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "scripting"],
@@ -15,7 +15,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Perf Intelligence: site status and access",
+    "default_title": "performance-engine DevTools: site status and access",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

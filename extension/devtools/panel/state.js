@@ -25,7 +25,7 @@ export function createStore() {
   const listeners = new Set();
   const state = {
     status: "waiting", // waiting | devtools | connected | recording | paused | disconnected | invalidated | navigated
-    view: "overview",
+    view: "insights",
     live: emptyData(), // engine data (app or injected engine)
     passive: emptyData(), // DevTools-only layer data (synthetic snapshot, sessionId "devtools")
     devtoolsFallback: false, // PING went unanswered: no engine, show the DevTools-only layer
@@ -265,20 +265,19 @@ function normalizeSnapshot(snap) {
   const summary = completeSummary(snap.summary, snap.events, snap.insights, snap.budgets, snap.traces);
   const eventsById = new Map(snap.events.map((e) => [e.eventId, e]));
   const tracesById = new Map(snap.traces.map((t) => [t.traceId, t]));
+  const insightsById = new Map(snap.insights.map((i) => [i.id, i]));
   const insightsByTrace = new Map();
+  const link = (traceId, insight) => {
+    if (!traceId || !insight) return;
+    const arr = insightsByTrace.get(traceId);
+    if (!arr) insightsByTrace.set(traceId, [insight]);
+    else if (!arr.includes(insight)) arr.push(insight);
+  };
   for (const i of snap.insights) {
-    if (!i.traceId) continue;
-    if (!insightsByTrace.has(i.traceId)) insightsByTrace.set(i.traceId, []);
-    insightsByTrace.get(i.traceId).push(i);
+    link(i.traceId, i);
+    // One insight can cover several interactions (a run of keystrokes): link it to each trace.
+    for (const id of i.metadata?.traceIds || []) link(id, i);
   }
-  for (const t of snap.traces) {
-    for (const id of t.insightIds) {
-      const ins = snap.insights.find((x) => x.id === id);
-      if (!ins) continue;
-      const arr = insightsByTrace.get(t.traceId) || [];
-      if (!arr.includes(ins)) arr.push(ins);
-      insightsByTrace.set(t.traceId, arr);
-    }
-  }
+  for (const t of snap.traces) for (const id of t.insightIds) link(t.traceId, insightsById.get(id));
   return { ...snap, summary, eventsById, tracesById, insightsByTrace };
 }

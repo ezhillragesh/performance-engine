@@ -50,17 +50,17 @@ export function createBudgetsPopover(ctx) {
     anchorEl = anchor;
     const current = ctx.store.budgets();
     const inputs = {};
-    const error = h("p", { class: "form-error caption", role: "alert", hidden: true });
+    const error = h("p", { class: "form-error text-bad", role: "alert", hidden: true });
     const rows = BUDGET_KEYS.map((k) => {
       const meta = BUDGET_META[k];
       const id = `budget-${k}`;
-      inputs[k] = h("input", { id, type: "number", min: 0, step: meta.unit === "ms" ? 1 : 1, class: "num-input", value: String(current[k]), required: true });
+      inputs[k] = h("input", { id, type: "number", min: 0, step: 1, class: "num-input", value: String(current[k]), required: true });
       return h(
         "div",
         { class: "form-row" },
         h("label", { for: id, text: meta.label }),
         h("div", { class: "input-unit" }, inputs[k], h("span", { class: "unit caption", text: meta.unit === "count" ? "×" : meta.unit })),
-        h("span", { class: "caption muted default-hint", text: `default ${DEFAULT_BUDGETS[k]}` }),
+        h("span", { class: "caption", text: `default ${DEFAULT_BUDGETS[k]}` }),
       );
     });
     const form = h(
@@ -106,14 +106,14 @@ export function createBudgetsPopover(ctx) {
         ),
         h("span", { class: "spacer" }),
         h("button", { type: "button", class: "btn", onClick: close, text: "Cancel" }),
-        h("button", { type: "submit", class: "btn btn-accent", text: "Apply" }),
+        h("button", { type: "submit", class: "btn btn-primary", text: "Apply" }),
       ),
     );
     pop = h(
       "div",
       { class: "popover", role: "dialog", "aria-modal": "false", "aria-label": "Performance budgets" },
-      h("div", { class: "popover-head" }, icon("gauge", 16), h("h2", { text: "Performance budgets" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onClick: close }, icon("close", 14))),
-      h("p", { class: "caption muted", text: "Applied to the inspected page and re-sent whenever the engine attaches." }),
+      h("div", { class: "popover-head" }, h("h2", { text: "Performance budgets" }), h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onClick: close }, icon("close", 14))),
+      h("p", { class: "caption", text: "Applied to the inspected page and re-sent whenever the engine attaches." }),
       form,
     );
     pop.addEventListener("keydown", (e) => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Chrome Web Store zip of the DevTools extension:
-//   dist-extension/perf-intelligence-devtools-<manifest version>.zip
+//   dist-extension/performance-engine-devtools-<manifest version>.zip
 //
 // - Packs extension/ as is (the extension has no build step; extension/vendor/* is the checked-in
 //   output of `cd core && npm run build:extension`).
@@ -103,7 +103,7 @@ const which = spawnSync("zip", ["-v"], { encoding: "utf8" });
 if (which.error || which.status !== 0) fail("the `zip` command is not available (install zip, or use WSL / Git Bash on Windows)");
 
 mkdirSync(outDir, { recursive: true });
-const zipName = `perf-intelligence-devtools-${manifest.version}.zip`;
+const zipName = `performance-engine-devtools-${manifest.version}.zip`;
 const zipPath = join(outDir, zipName);
 rmSync(zipPath, { force: true });
 

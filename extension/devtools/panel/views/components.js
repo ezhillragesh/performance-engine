@@ -1,15 +1,16 @@
 import { h, icon, replaceChildren, reconcile, ellipsis, emptyState, sortHeader, searchField, listKeyNav } from "../dom.js";
-import { formatMs, formatPct, safeMax } from "../format.js";
+import { formatMs, formatPct, pluralize, safeMax } from "../format.js";
 import { mergeComponentStats, renderTimingMissing } from "../derive.js";
 
+// `className` doubles as the drop order: narrow panes lose whole columns, never digits (panel.css).
 const COLUMNS = [
-  { key: "name", label: "Component", defaultDir: "asc" },
-  { key: "renders", label: "Renders", className: "r" },
-  { key: "mounts", label: "Mounts", className: "r hide-narrow" },
-  { key: "wasted", label: "Wasted", className: "r" },
-  { key: "totalMs", label: "Total", className: "r bar-col" },
-  { key: "avgMs", label: "Avg", className: "r hide-narrow" },
-  { key: "maxMs", label: "Max", className: "r" },
+  { key: "name", label: "Component", defaultDir: "asc", className: "c-name" },
+  { key: "renders", label: "Renders", className: "r c-num" },
+  { key: "mounts", label: "Mounts", className: "r c-num drop-2" },
+  { key: "wasted", label: "Wasted", className: "r c-bar" },
+  { key: "totalMs", label: "Total", className: "r c-bar" },
+  { key: "avgMs", label: "Average", className: "r c-num drop-2" },
+  { key: "maxMs", label: "Slowest", className: "r c-num" },
 ];
 
 export function createComponentsView(ctx) {
@@ -18,17 +19,17 @@ export function createComponentsView(ctx) {
   const setUi = (patch) => store.update((st) => Object.assign(st.ui.components, patch), "ui:components");
 
   const search = searchField({ placeholder: "Filter components", onInput: (v) => setUi({ search: v }) });
-  const count = h("span", { class: "caption muted" });
+  const count = h("span", { class: "caption num" });
   const table = h("table", { class: "data-table", "aria-label": "Components" });
   const tbody = h("tbody");
   const tableWrap = h("div", { class: "pane pane-table full" }, table);
   const prodNote = h(
     "p",
-    { class: "inline-note", role: "note", hidden: true },
-    icon("info", 12),
-    h("span", { text: "Production React build: render counts and wasted renders are exact, but React doesn't measure render time here (shown as 0 ms) and component names are usually minified. Use a development or profiling build for render cost and real names." }),
+    { class: "note note-bar", role: "note", hidden: true },
+    icon("info", 14),
+    h("span", { text: "Render time is unknown. This production React build reports renders and wasted renders but doesn't time them, and component names are usually minified. Use a development or profiling build to see render cost." }),
   );
-  const content = h("div", { class: "view-body" }, h("div", { class: "filterbar" }, search.el, count, h("span", { class: "spacer" }), h("span", { class: "caption muted hide-narrow", text: "Click a component to filter insights" })), prodNote, tableWrap);
+  const content = h("div", { class: "view-body" }, h("div", { class: "filterbar" }, search.el, count), prodNote, tableWrap);
   const el = h("section", { class: "view view-components", "aria-label": "Components" });
 
   listKeyNav(tbody, { itemSelector: "tr", onActivate: (tr) => ctx.actions.filterInsightsBy(tr.dataset.id) });
@@ -52,12 +53,15 @@ export function createComponentsView(ctx) {
       return replaceChildren(el, emptyState({ iconName: "cube", title: "No component renders recorded", body: "Render tracking needs the React integration or manual trackRender() instrumentation." }));
     }
     if (!el.contains(content)) replaceChildren(el, content);
-    prodNote.hidden = !renderTimingMissing(snap.events);
+    const untimed = renderTimingMissing(snap.events);
+    prodNote.hidden = !untimed;
+    const limits = store.budgets();
+    const ms = (v) => (untimed ? "—" : formatMs(v));
     const u = ui();
     search.set(u.search);
     const q = u.search.trim().toLowerCase();
     const filtered = q ? all.filter((c) => c.name.toLowerCase().includes(q)) : all;
-    count.textContent = filtered.length === all.length ? `${all.length} components` : `${filtered.length} of ${all.length}`;
+    count.textContent = filtered.length === all.length ? pluralize(all.length, "component") : `${filtered.length} of ${all.length}`;
     const dir = u.sort.dir === "asc" ? 1 : -1;
     const rows = filtered.slice().sort((a, b) => {
       const va = u.sort.key === "name" ? a.name.toLowerCase() : a[u.sort.key];
@@ -67,25 +71,25 @@ export function createComponentsView(ctx) {
     const max = safeMax(all.map((c) => c.totalMs), 1) || 1;
     replaceChildren(table, sortHeader(COLUMNS, u.sort, (key, d) => setUi({ sort: { key, dir: d } })), tbody);
     if (rows.length === 0) {
-      replaceChildren(tbody, h("tr", null, h("td", { colspan: COLUMNS.length, class: "muted center", text: `Filter hides ${all.length} components.` })));
+      replaceChildren(tbody, h("tr", null, h("td", { colspan: COLUMNS.length, class: "cell-empty", text: `The filter hides ${all.length === 1 ? "the only component" : `all ${all.length} components`}.` })));
       return;
     }
     reconcile(
       tbody,
       rows,
       (c) => c.name,
-      (c) => h("tr", { class: "clickable", tabIndex: 0, dataset: { id: c.name }, onClick: () => ctx.actions.filterInsightsBy(c.name) }),
+      (c) => h("tr", { class: "clickable", tabIndex: 0, dataset: { id: c.name }, title: `Show insights that mention ${c.name}`, onClick: () => ctx.actions.filterInsightsBy(c.name) }),
       (tr, c) => {
         const wastedPct = c.renders ? (c.wasted / c.renders) * 100 : 0;
         replaceChildren(
           tr,
-          h("td", null, ellipsis(c.name, "mono")),
-          h("td", { class: "r num", text: String(c.renders) }),
-          h("td", { class: "r num hide-narrow", text: String(c.mounts) }),
-          h("td", { class: `r num ${wastedPct > 30 ? "text-warn" : ""}` }, String(c.wasted), c.renders ? h("span", { class: "muted", text: ` (${formatPct(wastedPct)})` }) : null),
-          h("td", { class: "r num bar-cell" }, h("span", { class: "inline-bar", style: { width: `${(c.totalMs / max) * 100}%` } }), h("span", { text: formatMs(c.totalMs) })),
-          h("td", { class: "r num hide-narrow", text: formatMs(c.avgMs) }),
-          h("td", { class: `r num ${c.maxMs > 16 ? "text-warn" : ""}`, text: formatMs(c.maxMs) }),
+          h("td", { class: COLUMNS[0].className }, ellipsis(c.name, "mono")),
+          h("td", { class: COLUMNS[1].className, text: String(c.renders) }),
+          h("td", { class: COLUMNS[2].className, text: String(c.mounts) }),
+          h("td", { class: COLUMNS[3].className }, String(c.wasted), c.wasted ? h("span", { class: wastedPct > limits.wastedRenderPct ? "text-warn" : "", text: ` (${formatPct(wastedPct)})` }) : null),
+          h("td", { class: COLUMNS[4].className }, h("span", { class: "cell-bar is-render", style: { width: untimed ? "0" : `${(c.totalMs / max) * 100}%` } }), h("span", { text: ms(c.totalMs) })),
+          h("td", { class: COLUMNS[5].className, text: ms(c.avgMs) }),
+          h("td", { class: [COLUMNS[6].className, !untimed && c.maxMs > limits.componentRenderMs ? "text-warn" : ""], text: ms(c.maxMs) }),
         );
       },
     );

@@ -75,13 +75,11 @@ export function ellipsis(text, className = "") {
 const ICONS = {
   record: [["circle", { cx: 8, cy: 8, r: 4.5, fill: "currentColor", stroke: "none" }]],
   pause: [["path", { d: "M5.5 3.5v9M10.5 3.5v9" }]],
-  play: [["path", { d: "M5 3.5v9l7-4.5z", fill: "currentColor" }]],
   trash: [["path", { d: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v4M9.2 7v4" }]],
   export: [["path", { d: "M8 10V2.5M5.2 5.2 8 2.5l2.8 2.7M4.5 7.5H3.5v6h9v-6h-1" }]],
   import: [["path", { d: "M8 2.5V10M5.2 7.3 8 10l2.8-2.7M4.5 7.5H3.5v6h9v-6h-1" }]],
   gauge: [["path", { d: "M2.5 11a5.5 5.5 0 1 1 11 0M8 11l2.5-3.5M8 11h.01" }]],
   search: [["circle", { cx: 7, cy: 7, r: 4 }], ["path", { d: "m10 10 3.5 3.5" }]],
-  xmark: [["circle", { cx: 8, cy: 8, r: 6, fill: "currentColor", stroke: "none", opacity: 0.35 }], ["path", { d: "m6 6 4 4M10 6l-4 4" }]],
   close: [["path", { d: "m4.5 4.5 7 7M11.5 4.5l-7 7" }]],
   plus: [["path", { d: "M8 3.5v9M3.5 8h9" }]],
   minus: [["path", { d: "M3.5 8h9" }]],
@@ -99,8 +97,6 @@ const ICONS = {
   chevronDown: [["path", { d: "m4.5 6.5 3.5 3.5 3.5-3.5" }]],
   info: [["circle", { cx: 8, cy: 8, r: 5.5 }], ["path", { d: "M8 7.5V11M8 5.2h.01" }]],
   check: [["path", { d: "m3.5 8.5 3 3 6-7" }]],
-  hand: [["path", { d: "M5.5 8V4a1 1 0 0 1 2 0v3.5M7.5 7V3a1 1 0 0 1 2 0v4M9.5 7V4a1 1 0 0 1 2 0v5c0 2.5-1.5 4.5-4 4.5-1.8 0-2.7-.8-3.8-2.3L2.5 9a1 1 0 0 1 1.6-1.1L5.5 9.5" }]],
-  plug: [["path", { d: "M6 2.5V5M10 2.5V5M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0zM8 11v2.5" }]],
   refresh: [["path", { d: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" }]],
   help: [["circle", { cx: 8, cy: 8, r: 5.5 }], ["path", { d: "M6.4 6.4a1.7 1.7 0 0 1 3.3.5c0 1.1-1.7 1.4-1.7 2.4M8 11.3h.01" }]],
   copy: [["rect", { x: 5.5, y: 5.5, width: 7.5, height: 8, rx: 1.5 }], ["path", { d: "M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4.5A1.5 1.5 0 0 0 3 4v6a1.5 1.5 0 0 0 1.5 1.5h1" }]],
@@ -183,7 +179,7 @@ export function emptyState({ iconName = "info", title, body, action }) {
   return h(
     "div",
     { class: "empty", role: "status" },
-    h("div", { class: "empty-icon" }, icon(iconName, 28)),
+    h("div", { class: "empty-icon" }, icon(iconName, 24)),
     h("p", { class: "empty-title", text: title }),
     body ? (typeof body === "string" ? h("p", { class: "empty-body", text: body }) : body) : null,
     action || null,
@@ -244,7 +240,7 @@ export function searchField({ placeholder, value = "", onInput, label }) {
     spellcheck: "false",
     autocomplete: "off",
   });
-  const clearBtn = h("button", { type: "button", class: "search-clear", title: "Clear search", "aria-label": "Clear search" }, icon("xmark", 14));
+  const clearBtn = h("button", { type: "button", class: "search-clear", title: "Clear search", "aria-label": "Clear search" }, icon("close", 14));
   const el = h("div", { class: "search", dataset: { search: "" } }, icon("search", 14, "search-icon"), input, clearBtn);
   const sync = () => el.classList.toggle("has-value", input.value.length > 0);
   input.addEventListener("input", () => {
@@ -303,7 +299,7 @@ export function sortHeader(columns, sort, onSort) {
             onClick: () => onSort(col.key, active ? (sort.dir === "asc" ? "desc" : "asc") : col.defaultDir || "desc"),
           },
           h("span", { text: col.label }),
-          h("span", { class: "sort-arrow", "aria-hidden": "true", text: active ? (sort.dir === "asc" ? "▲" : "▼") : "" }),
+          h("span", { class: "sort-arrow", "aria-hidden": "true", text: active ? (sort.dir === "asc" ? "↑" : "↓") : "" }),
         ),
       );
     }

@@ -4,13 +4,13 @@ import {
   formatWallTime,
   formatBytes,
   niceTicks,
-  statusClass,
   clamp,
   isNum,
   severityRank,
   capitalize,
   shortUrl,
   shortId,
+  timeToHeaders,
 } from "../format.js";
 import { timeDomain, eventEnd, packRows, isFailedRequest } from "../derive.js";
 
@@ -18,9 +18,9 @@ const GUTTER = 136;
 const PAD_R = 12;
 const AXIS_H = 26;
 const ROW_H = 12;
-const ROW_GAP = 3;
+const ROW_GAP = 4;
 const LANE_PAD = 8;
-const LANE_HEAD = 18;
+const LANE_HEAD = 20;
 const MAX_NET_ROWS = 8;
 const MAX_RENDER_ROWS = 14;
 const MIN_BAR = 2;
@@ -31,35 +31,37 @@ export function createTimelineView(ctx) {
   const ui = () => store.state.ui.timeline;
 
   const traceStrip = h("div", { class: "trace-strip", role: "listbox", "aria-label": "Recent traces", "aria-orientation": "horizontal" });
-  const rangeLabel = h("span", { class: "tl-range caption num" });
+  const rangeLabel = h("span", { class: "tl-range num" });
   const focusChip = h("div", { class: "tl-focus" });
   const zoomOut = h("button", { type: "button", class: "icon-btn", title: "Zoom out (−)", "aria-label": "Zoom out", onClick: () => zoomBy(1.6) }, icon("minus"));
   const zoomIn = h("button", { type: "button", class: "icon-btn", title: "Zoom in (+)", "aria-label": "Zoom in", onClick: () => zoomBy(1 / 1.6) }, icon("plus"));
-  const fitBtn = h("button", { type: "button", class: "btn btn-small", title: "Fit all (0)", onClick: () => fit() }, icon("fit", 14), h("span", { text: "Fit" }));
+  const fitBtn = h("button", { type: "button", class: "btn", title: "Fit all (0)", onClick: () => fit() }, icon("fit", 14), h("span", { text: "Fit" }));
   const legend = h(
     "div",
-    { class: "tl-legend caption" },
+    { class: "tl-legend", role: "list", "aria-label": "Legend" },
+    legendItem("lg-input", "Input"),
     legendItem("lg-interaction", "Interaction"),
+    legendItem("lg-over", "Over budget"),
     legendItem("lg-longtask", "Long task"),
+    legendItem("lg-blocking", "Blocking part"),
     legendItem("lg-network", "Request"),
+    legendItem("lg-cached", "Cached"),
     legendItem("lg-error", "Failed"),
     legendItem("lg-render", "Render"),
-    legendItem("lg-wasted", "Wasted"),
+    legendItem("lg-wasted", "Wasted render"),
   );
   const toolbar = h(
     "div",
     { class: "tl-toolbar" },
-    h("div", { class: "btn-group" }, zoomOut, zoomIn, fitBtn),
+    h("div", { class: "actions" }, zoomOut, zoomIn, fitBtn),
     rangeLabel,
     focusChip,
-    h("span", { class: "spacer" }),
-    legend,
   );
   const svgHost = h("div", { class: "tl-svg-host" });
   const tooltip = h("div", { class: "tl-tooltip", role: "tooltip", hidden: true });
   const canvas = h("div", { class: "tl-canvas", tabIndex: 0, "aria-label": "Timeline. Ctrl+wheel to zoom, drag to pan, drag the time axis to zoom to a range." }, svgHost, tooltip);
   const inspector = h("div", { class: "tl-inspector", "aria-live": "polite" });
-  const body = h("div", { class: "tl-body" }, traceStrip, toolbar, canvas, inspector);
+  const body = h("div", { class: "tl-body" }, traceStrip, toolbar, legend, canvas, inspector);
   const el = h("section", { class: "view view-timeline", "aria-label": "Timeline" });
 
   let layout = null; // last computed geometry, used by pointer handlers
@@ -301,7 +303,7 @@ export function createTimelineView(ctx) {
     const win = currentWindow();
     const snap = store.data.snapshot;
     if (!win || !snap) return rangeLabel.replaceChildren();
-    rangeLabel.textContent = `${formatWallTime(snap.timeOrigin, win[0])} · ${formatMs(win[1] - win[0])} window`;
+    rangeLabel.textContent = `${formatWallTime(snap.timeOrigin, win[0])}, ${formatMs(win[1] - win[0])} shown`;
   }
 
   function renderTraceStrip(snap) {
@@ -309,8 +311,8 @@ export function createTimelineView(ctx) {
     const traces = snap.traces.slice(-40).reverse();
     clear(traceStrip);
     if (traces.length === 0) {
-      const text = store.limited ? "Causal traces need the engine — DevTools-only data has no trigger → effect links." : "No traces yet — interact with the page to capture causal traces.";
-      traceStrip.appendChild(h("span", { class: "caption muted strip-empty", text }));
+      const text = store.limited ? "Traces need the engine: DevTools-only data has no links from an interaction to its effects." : "No traces yet. Click or type in the page to record one.";
+      traceStrip.appendChild(h("span", { class: "caption strip-empty", text }));
       return;
     }
     for (const t of traces) {
@@ -326,13 +328,12 @@ export function createTimelineView(ctx) {
             role: "option",
             class: ["trace-chip", selected ? "selected" : ""],
             "aria-selected": selected ? "true" : "false",
-            title: `${t.trigger.eventType} ${t.trigger.target}${worst ? ` — ${insights.length} insight(s)` : ""}`,
+            title: `${t.trigger.eventType} ${t.trigger.target}${worst ? `, ${insights.length} insight${insights.length === 1 ? "" : "s"}, worst ${worst.severity}` : ""}`,
             onClick: () => selectTrace(t.traceId),
           },
-          h("span", { class: ["sev-dot", worst ? `sev-${worst.severity}` : "sev-none"], "aria-hidden": "true" }),
-          h("span", { class: "chip-kind", text: t.trigger.eventType }),
-          ellipsis(label, "chip-label"),
-          h("span", { class: "chip-stats num", text: `${formatMs(t.latencyMs ?? t.durationMs)} · ${t.renderCount}r` }),
+          h("span", { class: ["dot", worst ? `sev-${worst.severity}` : "sev-none"], "aria-hidden": "true" }),
+          ellipsis(label),
+          h("span", { class: "trace-chip-time num", text: formatMs(t.latencyMs ?? t.durationMs) }),
         ),
       );
     }
@@ -349,12 +350,12 @@ export function createTimelineView(ctx) {
     }
     if (u.traceId) {
       const t = snap.tracesById.get(u.traceId);
-      parts.push(t ? `Trace: ${t.trigger.eventType} ${t.trigger.label || t.trigger.target}` : `Trace ${shortId(u.traceId)} (not in window)`);
+      parts.push(t ? `Trace: ${t.trigger.eventType} ${t.trigger.label || t.trigger.target}` : `Trace ${shortId(u.traceId)} (no longer recorded)`);
     }
     if (u.highlight?.length) parts.push(`${u.highlight.length} evidence event${u.highlight.length === 1 ? "" : "s"}`);
     if (!parts.length) return;
     focusChip.append(
-      h("span", { class: "focus-pill" }, icon("link", 12), ellipsis(parts.join(" · ")), h("button", { type: "button", class: "focus-clear", "aria-label": "Clear focus", title: "Clear focus", onClick: clearFocus }, icon("close", 12))),
+      ellipsis(parts.join(", ")), h("button", { type: "button", class: "icon-btn", "aria-label": "Clear focus", title: "Clear focus", onClick: clearFocus }, icon("close", 14)),
     );
   }
 
@@ -362,7 +363,7 @@ export function createTimelineView(ctx) {
     const id = ui().selectedEventId;
     const ev = id ? snap.eventsById.get(id) : null;
     if (!ev) {
-      replaceChildren(inspector, h("span", { class: "caption muted", text: "Click an event to inspect it. Ctrl/⌘+wheel zooms, Shift+wheel pans, drag the time axis to zoom to a range." }));
+      replaceChildren(inspector, h("p", { class: "caption", text: "Click an event to inspect it. Ctrl or ⌘ + wheel zooms, Shift + wheel pans, dragging the time axis zooms to a range." }));
       return;
     }
     const lines = describeEvent(ev, snap.timeOrigin, false);
@@ -372,7 +373,7 @@ export function createTimelineView(ctx) {
       h(
         "div",
         { class: "insp" },
-        h("div", { class: "insp-head" }, h("span", { class: `type-pill type-${ev.type}`, text: ev.type }), ellipsis(lines[0][1], "insp-title"), trace ? h("button", { type: "button", class: "btn btn-small", onClick: () => ctx.actions.openTrace(trace.traceId) }, icon("waterfall", 14), h("span", { text: "Open trace" })) : null, h("button", { type: "button", class: "icon-btn", "aria-label": "Close inspector", title: "Close", onClick: () => selectEvent(null) }, icon("close", 14))),
+        h("div", { class: "insp-head" }, h("span", { class: `kind-dot kind-${ev.type}`, "aria-hidden": "true" }), ellipsis(lines[0][1], "insp-title"), trace ? h("button", { type: "button", class: "btn", onClick: () => ctx.actions.openTrace(trace.traceId) }, icon("waterfall", 14), h("span", { text: "Open trace" })) : null, h("button", { type: "button", class: "icon-btn", "aria-label": "Close inspector", title: "Close", onClick: () => selectEvent(null) }, icon("close", 14))),
         h("dl", { class: "kv kv-inline" }, lines.slice(1).map(([k, v]) => [h("dt", { text: k }), h("dd", { title: v }, ellipsis(v))])),
       ),
     );
@@ -384,7 +385,7 @@ export function createTimelineView(ctx) {
     const win = currentWindow();
     const width = Math.max(320, svgHost.clientWidth || canvas.clientWidth);
     if (!win) {
-      replaceChildren(svgHost, h("p", { class: "caption muted pad", text: "No events in this window." }));
+      replaceChildren(svgHost, h("p", { class: "caption pad", text: "No events in this window." }));
       layout = null;
       return;
     }
@@ -431,7 +432,7 @@ export function traceWindow(t) {
 }
 
 function legendItem(cls, label) {
-  return h("span", { class: "lg" }, h("span", { class: `lg-swatch ${cls}` }), h("span", { text: label }));
+  return h("span", { class: "lg", role: "listitem" }, h("span", { class: `lg-swatch ${cls}` }), h("span", { text: label }));
 }
 
 export function describeEvent(ev, timeOrigin, brief) {
@@ -450,7 +451,7 @@ export function describeEvent(ev, timeOrigin, brief) {
       if (ev.scripts?.length) lines.push(["Script", `${ev.scripts[0].invoker}${ev.scripts[0].sourceFunctionName ? ` (${ev.scripts[0].sourceFunctionName})` : ""}`]);
       break;
     case "network":
-      lines = [["Request", `${ev.method} ${shortUrl(ev.url, 90)}`], ["Status", ev.status ? String(ev.status) : ev.error ? "failed" : "0"], ["Duration", formatMs(ev.duration)], ["Size", formatBytes(ev.responseSize)], at, ev.fromCache ? ["Cache", "served from cache"] : null, ev.error ? ["Error", ev.error] : null, !brief && ev.initiator ? ["Initiator", ev.initiator] : null];
+      lines = [["Request", `${ev.method} ${shortUrl(ev.url, 90)}`], ["Status", ev.status ? String(ev.status) : ev.error ? "failed" : "0"], ["Duration", formatMs(ev.duration)], timeToHeaders(ev) === null ? null : ["Time to headers", formatMs(timeToHeaders(ev))], ["Size", formatBytes(ev.responseSize)], at, ev.fromCache ? ["Cache", "served from cache"] : null, ev.error ? ["Error", ev.error] : null, !brief && ev.initiator ? ["Initiator", ev.initiator] : null];
       break;
     case "render":
       lines = [["Render", `${ev.componentName}${ev.wasted ? " (wasted)" : ""}`], ["Duration", formatMs(ev.durationMs)], ev.phase ? ["Phase", ev.phase] : null, isNum(ev.selfDurationMs) ? ["Self", formatMs(ev.selfDurationMs)] : null, ev.changedProps?.length ? ["Changed props", ev.changedProps.join(", ")] : null, ev.stateChanged ? ["State", "changed"] : null, ev.contextChanged ? ["Context", "changed"] : null, ev.parentComponent ? ["Parent", ev.parentComponent] : null, !brief && isNum(ev.commitId) ? ["Commit", `#${ev.commitId}`] : null, at];
@@ -497,7 +498,7 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
       y: yy,
       width: w.toFixed(1),
       height: hh,
-      rx: Math.min(2, hh / 3),
+      rx: 2,
       "data-id": ev.eventId,
       ...extra,
     });
@@ -506,7 +507,7 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
   }
 
   function laneHeader(title, count, top) {
-    labels.push(s("text", { class: "lane-title", x: 12, y: top + 12, text: title }), s("text", { class: "lane-count", x: GUTTER - 10, y: top + 12, "text-anchor": "end", text: count ? String(count) : "" }));
+    labels.push(s("text", { class: "lane-title", x: 12, y: top + 15, text: title }), s("text", { class: "lane-count", x: GUTTER - 8, y: top + 15, "text-anchor": "end", text: count ? String(count) : "" }));
   }
 
   // Interactions lane
@@ -529,8 +530,10 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
     }
     by.interaction.forEach((e, i) => {
       const yy = top + LANE_HEAD + rows[i] * (ROW_H + ROW_GAP);
-      const tone = e.duration > budgets.interactionLatencyMs ? "bad" : e.duration > budgets.interactionLatencyMs * 0.5 ? "warn" : "good";
-      g.appendChild(bar(e, x(e.timestamp), x(e.timestamp + e.duration), yy, ROW_H, `ev-interaction tone-${tone}`));
+      const x1 = x(e.timestamp);
+      g.appendChild(bar(e, x1, x(e.timestamp + e.duration), yy, ROW_H, "ev-interaction"));
+      // The bar keeps its kind's colour; being over budget is a separate marker above it.
+      if (e.duration > budgets.interactionLatencyMs) g.appendChild(s("rect", { class: `over-marker${classFor(e)}`, x: x1.toFixed(1), y: yy - 4, width: Math.max(8, x(e.timestamp + e.duration) - x1).toFixed(1), height: 2, "pointer-events": "none" }));
     });
     const hgt = LANE_HEAD + nRows * (ROW_H + ROW_GAP) + LANE_PAD;
     laneGroups.push({ g, top, hgt });
@@ -543,7 +546,7 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
     const top = y;
     const blocking = by.longtask.reduce((a, e) => a + e.blockingDuration, 0);
     laneHeader("Main thread", by.longtask.length, top);
-    labels.push(s("text", { class: "lane-sub", x: 12, y: top + 26, text: blocking ? `${formatMs(blocking)} blocking` : "" }));
+    labels.push(s("text", { class: "lane-sub", x: 12, y: top + 31, text: blocking ? `${formatMs(blocking)} blocking` : "" }));
     const yy = top + LANE_HEAD;
     for (const e of by.longtask) {
       const x1 = x(e.timestamp);
@@ -569,7 +572,7 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
     const nRows = Math.max(1, rows.length ? Math.max(...rows) + 1 : 1);
     by.network.forEach((e, i) => {
       const yy = top + LANE_HEAD + rows[i] * (ROW_H + ROW_GAP);
-      const cls = e.fromCache ? "cache" : isFailedRequest(e) ? "error" : statusClass(e.status);
+      const cls = e.fromCache ? "cache" : isFailedRequest(e) ? "error" : "ok";
       g.appendChild(bar(e, x(e.timestamp), x(eventEnd(e)), yy, ROW_H, `ev-network net-${cls}`));
     });
     const hgt = LANE_HEAD + nRows * (ROW_H + ROW_GAP) + LANE_PAD;
@@ -585,9 +588,9 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
     if (rendersNeedEngine && by.render.length === 0) {
       // DevTools-only mode: React renders are only visible to the engine.
       const hgt = LANE_HEAD + ROW_H + ROW_GAP + LANE_PAD + 4;
-      const cy = top + LANE_HEAD / 2 + (ROW_H + ROW_GAP + LANE_PAD) / 2 + 2;
+      const cy = top + hgt / 2;
       g.appendChild(s("rect", { class: "needs-engine-bg", x: GUTTER + 6, y: top + 6, width: Math.max(0, plotW - 12), height: hgt - 12, rx: 6 }));
-      labels.push(s("text", { class: "needs-engine-text", x: GUTTER + plotW / 2, y: cy + 4, "text-anchor": "middle" }, s("title", { text: "React renders are recorded by the perf engine. Enable it on this site or install it in your app." }), "Needs engine — React renders are recorded by the perf engine"));
+      labels.push(s("text", { class: "needs-engine-text", x: GUTTER + plotW / 2, y: cy + 4, "text-anchor": "middle" }, s("title", { text: "Enable the engine on this site or install it in your app." }), plotW > 380 ? "React renders need the engine: it records them inside the page" : "React renders need the engine"));
       laneGroups.push({ g, top, hgt, kindRow: top + LANE_HEAD });
       y += hgt;
     } else {
@@ -600,15 +603,15 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
     const nRows = Math.max(1, rowNames.length + (otherRow >= 0 ? 1 : 0));
     const rowY = (i) => top + LANE_HEAD + i * (ROW_H + ROW_GAP);
     rowNames.forEach((n, i) => {
-      const label = n.length > 18 ? `${n.slice(0, 17)}…` : n;
-      labels.push(s("text", { class: "row-label", x: GUTTER - 10, y: rowY(i) + ROW_H - 2, "text-anchor": "end" }, s("title", { text: n }), label));
+      const label = n.length > 17 ? `${n.slice(0, 16)}…` : n;
+      labels.push(s("text", { class: "row-label", x: GUTTER - 8, y: rowY(i) + ROW_H - 2, "text-anchor": "end" }, s("title", { text: n }), label));
       g.appendChild(s("rect", { class: "row-bg", x: GUTTER, y: rowY(i), width: plotW, height: ROW_H }));
     });
-    if (otherRow >= 0) labels.push(s("text", { class: "row-label muted", x: GUTTER - 10, y: rowY(otherRow) + ROW_H - 2, "text-anchor": "end", text: `+${names.length - rowNames.length} more` }));
+    if (otherRow >= 0) labels.push(s("text", { class: "row-label", x: GUTTER - 8, y: rowY(otherRow) + ROW_H - 2, "text-anchor": "end", text: `+${names.length - rowNames.length} more` }));
     for (const e of by.render) {
       const row = rowIndex.has(e.componentName) ? rowIndex.get(e.componentName) : otherRow;
       if (row < 0) continue;
-      g.appendChild(bar(e, x(e.timestamp), x(e.timestamp + e.durationMs), rowY(row), ROW_H, `ev-render${e.wasted ? " wasted" : ""}${e.phase === "mount" ? " mount" : ""}`));
+      g.appendChild(bar(e, x(e.timestamp), x(e.timestamp + e.durationMs), rowY(row), ROW_H, `ev-render${e.wasted ? " wasted" : ""}`));
     }
     const hgt = LANE_HEAD + nRows * (ROW_H + ROW_GAP) + LANE_PAD;
     laneGroups.push({ g, top, hgt, kindRow: rowY(0) });
@@ -628,8 +631,8 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
   );
 
   // Lane backgrounds + separators
-  laneGroups.forEach(({ top, hgt }, i) => {
-    svg.appendChild(s("rect", { class: `lane-bg ${i % 2 ? "alt" : ""}`, x: 0, y: top, width, height: hgt }));
+  laneGroups.forEach(({ top, hgt }) => {
+    svg.appendChild(s("rect", { class: "lane-bg", x: 0, y: top, width, height: hgt }));
     svg.appendChild(s("line", { class: "hairline", x1: 0, x2: width, y1: top + hgt - 0.5, y2: top + hgt - 0.5 }));
   });
   svg.appendChild(s("line", { class: "hairline", x1: GUTTER - 0.5, x2: GUTTER - 0.5, y1: 0, y2: height }));
@@ -638,15 +641,16 @@ function buildSvg(snap, [t0, t1], width, u, budgets, { rendersNeedEngine = false
   const axis = s("g", { class: "axis" });
   axis.appendChild(s("rect", { class: "axis-bg", x: 0, y: 0, width, height: AXIS_H }));
   const { ticks } = niceTicks(0, span, Math.max(2, Math.floor(plotW / 90)));
+  const tickPx = ticks.length > 1 ? x(ticks[1]) - x(ticks[0]) : 0;
   for (const rel of ticks) {
     const tx = x(t0 + rel);
     axis.appendChild(s("line", { class: "grid", x1: tx, x2: tx, y1: AXIS_H, y2: height }));
     axis.appendChild(s("line", { class: "tick", x1: tx, x2: tx, y1: AXIS_H - 5, y2: AXIS_H }));
     // Labels sit right of their tick; near the right edge they flip to the left so they are not clipped.
     const nearEnd = tx > width - 48;
+    if (nearEnd && tickPx < 104) continue; // no room beside the previous label
     axis.appendChild(s("text", { class: "tick-label", x: nearEnd ? tx - 3 : tx + 3, y: AXIS_H - 9, "text-anchor": nearEnd ? "end" : "start", text: rel === 0 ? "0" : formatMs(rel) }));
   }
-  axis.appendChild(s("text", { class: "axis-hint", x: 12, y: AXIS_H - 9, text: "Time" }));
   axis.appendChild(s("line", { class: "hairline", x1: 0, x2: width, y1: AXIS_H - 0.5, y2: AXIS_H - 0.5 }));
   svg.appendChild(axis);
 
