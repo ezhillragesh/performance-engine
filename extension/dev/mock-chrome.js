@@ -210,7 +210,7 @@
     setTimeout(function () {
       if (site === "blocked") return cb(undefined, { isError: true, code: "E_FAILED", description: "Cannot access contents of the page. Extension manifest must request permission to access the respective host." });
       if (expr.indexOf("/*perf-intel:install*/") === 0) {
-        cb({ installed: true, fresh: false, v: 1, timeOrigin: dt.read(0).timeOrigin });
+        cb({ installed: true, fresh: false, v: 2, timeOrigin: dt.read(0).timeOrigin });
       } else if (expr.indexOf("/*perf-intel:poll*/") === 0) {
         var m = /c\.read\((\d+)\)/.exec(expr);
         var r = dt.read(m ? Number(m[1]) : 0);

@@ -8,7 +8,7 @@
 //
 // Everything read back from the page is untrusted: the panel validates it (validate.js) before use.
 
-export const COLLECTOR_VERSION = 1;
+export const COLLECTOR_VERSION = 2;
 export const COLLECTOR_CAP = 1500;
 export const POLL_INTERVAL_MS = 1500;
 const GLOBAL = "__PERF_INTEL_COLLECTOR__";
@@ -85,6 +85,59 @@ export function describeNode(node) {
 }
 
 /**
+ * Script addresses without a query, a bundler prefix or an absolute path on disk (it holds the
+ * user's name): `clean.url` for a sourceURL, `clean.invoker` for an invoker. Same rules as
+ * core/tracker/url.ts, in one self-contained function because it runs in the page.
+ */
+export function scriptAddress() {
+  const QUERY = /[?#]|[;,][\w$.-]+=/;
+  const disk = function (path) {
+    const parts = path
+      .replace(/[?#].*$/, "")
+      .replace(/\\/g, "/")
+      .replace(/^.*?\/(?:Users|home)\/[^/]+(?=\/|$)/i, "")
+      .split("/")
+      .filter(function (s) {
+        return s !== "" && s !== ".";
+      });
+    return parts.slice(-2).join("/") || "(file)";
+  };
+  const shorten = function (text) {
+    return text
+      .replace(/\b(blob|data):[^\s"']+/gi, "$1:")
+      .replace(/\b([a-z][a-z0-9+.-]*):\/\/[^\s"']+/gi, function (url, scheme) {
+        const query = url.search(QUERY);
+        const end = query < 0 ? null : /[),.;:]+$/.exec(url);
+        const tail = end ? end[0] : "";
+        const address = query < 0 ? url : url.slice(0, query);
+        const file = /^.*(?:file:\/\/|\/@fs(?=\/))(.*)$/i.exec(address);
+        if (file) return disk(file[1]) + tail;
+        if (/^(?:webpack|rsc|turbopack)/i.test(scheme)) {
+          const path = address.replace(/^[^/]*\/\//, "").replace(/^\/*(?:\([^)]*\)\/)?/, "");
+          return (/^\/|^(?:Users|home)\//.test(path) ? disk("/" + path) : path.replace(/^(?:[^/]*\/)?\.\//, "")) + tail;
+        }
+        return address + tail;
+      })
+      .replace(/[^\s"'(]*\/@fs(\/[^\s"']*)/g, function (match, path) {
+        return disk(path);
+      });
+  };
+  const url = function (address) {
+    const text = shorten(address.trim().replace(/\s/g, "%20"));
+    const query = text.search(QUERY);
+    return query < 0 ? text : text.slice(0, query);
+  };
+  const invoker = function (name) {
+    const text = name.replace(/\[src=(["']?)(.*?)\1\](?=\.on|$)/g, function (match, quote, src) {
+      return "[src=" + quote + url(src) + quote + "]";
+    });
+    if (text !== name) return text;
+    return /^(?:[a-z][a-z0-9+.-]*:\/\/|\/|blob:|data:)/i.test(name) ? url(name) : shorten(name).replace(/\?[^\s"'\]]*/g, "");
+  };
+  return { url: url, invoker: invoker };
+}
+
+/**
  * Installs the collector on `window[GLOBAL]`. Idempotent: a collector of the same version is left
  * alone; an older version is stopped and replaced. Returns plain JSON.
  */
@@ -120,9 +173,7 @@ export function installCollector(VERSION, CAP, NAME, H) {
       return 0;
     }
   };
-  const stripQuery = function (u) {
-    return typeof u === "string" && u ? u.split(/[?#]/)[0].slice(0, 300) : undefined;
-  };
+  const clean = H.scriptAddress();
 
   const c = {
     v: VERSION,
@@ -183,8 +234,8 @@ export function installCollector(VERSION, CAP, NAME, H) {
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
         scripts.push({
-          invoker: String(s.invoker || s.invokerType || "unknown").slice(0, 200),
-          sourceURL: stripQuery(s.sourceURL),
+          invoker: clean.invoker(String(s.invoker || s.invokerType || "unknown")).slice(0, 200),
+          sourceURL: s.sourceURL ? clean.url(String(s.sourceURL)).slice(0, 300) : undefined,
           sourceFunctionName: s.sourceFunctionName ? String(s.sourceFunctionName).slice(0, 200) : undefined,
           duration: r2(s.duration || 0),
         });
@@ -290,7 +341,7 @@ export function installCollector(VERSION, CAP, NAME, H) {
 /** Source that installs the collector; evaluates to a plain status object. */
 export const COLLECTOR_SOURCE =
   "/*perf-intel:install*/(function(){" +
-  `var H={clsAdd:${clsAdd.toString()},inpAdd:${inpAdd.toString()},inpValue:${inpValue.toString()},describeNode:${describeNode.toString()}};` +
+  `var H={clsAdd:${clsAdd.toString()},inpAdd:${inpAdd.toString()},inpValue:${inpValue.toString()},describeNode:${describeNode.toString()},scriptAddress:${scriptAddress.toString()}};` +
   `try{return (${installCollector.toString()})(${COLLECTOR_VERSION},${COLLECTOR_CAP},${JSON.stringify(GLOBAL)},H);}` +
   "catch(e){return {installed:false,error:String(e&&e.message||e)};}})()";
 

@@ -156,6 +156,7 @@ export function validateEvent(raw) {
         domTimestamp: num(raw.domTimestamp),
         startsTrace: bool(raw.startsTrace),
         editable: bool(raw.editable),
+        typingRun: str(raw.typingRun, 120), // shared by the keystrokes of one typing run
       };
     case "render":
       return {
@@ -185,6 +186,7 @@ export function validateEvent(raw) {
         duration,
         endTime: num(raw.endTime) ?? timestamp + duration,
         responseStart: num(raw.responseStart), // when the headers arrived (same clock as timestamp)
+        progressive: bool(raw.progressive), // the app rendered the body while it streamed in
         status: num(raw.status) ?? 0,
         fromCache: raw.fromCache === true,
         responseSize: nonNeg(raw.responseSize),
@@ -268,6 +270,7 @@ function validateMetadata(raw) {
     timeWindowEnd: num(raw.timeWindowEnd),
     dedupeKey: str(raw.dedupeKey),
     traceId: str(raw.traceId, 120),
+    typingRun: str(raw.typingRun, 120),
     traceIds: strArray(raw.traceIds, LIMITS.traces, (v) => str(v, 120)), // an insight that groups several traces
     keystrokeCount: nonNeg(raw.keystrokeCount),
     impactEstimated: bool(raw.impactEstimated), // the delay is a guess from counts, not a measurement

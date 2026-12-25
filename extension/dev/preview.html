@@ -5,6 +5,7 @@
     cd extension && python -m http.server 8080   ->  http://localhost:8080/dev/preview.html
   Params: ?theme=dark|light  ?mode=app|injected|devtools  (?state=noengine = devtools)  ?perm=deny
           ?site=webstore|blocked (restricted pages)  ?guide=1 (first-run guide)
+          ?timings=none (production React build)  ?seed=<n>
   Toolbar popup: dev/popup-preview.html
   Not referenced by manifest.json.
 -->
@@ -20,6 +21,10 @@
     <div id="app" class="app"></div>
     <script src="./fixture.js"></script>
     <script src="./mock-chrome.js"></script>
+    <script type="module">
+      import * as analyzer from "../vendor/perf-analyzer.mjs"; // runs before main.js: dev/fixture.js uses it
+      window.PerfAnalyzer = analyzer;
+    </script>
     <script type="module" src="../devtools/panel/main.js"></script>
   </body>
 </html>

@@ -205,7 +205,7 @@ export function evidenceValueText(ev) {
 
 // The measurement each rule's message leads with: evidence label (prefix), what it is, unit word.
 const HEADLINES = {
-  "slow-interaction": ["Interaction latency", "to next frame"],
+  "slow-interaction": ["Interaction latency", "to respond"],
   "interaction-render-latency": ["Input to first render", "to first render"],
   "long-task": ["Longest main-thread task", "longest task"],
   "network-blocking-render": ["Request duration", "waiting"],
@@ -216,7 +216,7 @@ const HEADLINES = {
   "wasted-render": ["Re-renders with no", "", "re-render"],
 };
 
-/** The number the insight's message leads with: { text: "278 ms", what: "to next frame" }, or null. */
+/** The number the insight's message leads with: { text: "278 ms", what: "to respond" }, or null. */
 export function insightHeadline(insight) {
   const [label, what, noun] = HEADLINES[insight.issueType] || [];
   const ev = insight.issueType === "budget-exceeded" ? insight.evidence.find((e) => e.kind === "budget") : label && insight.evidence.find((e) => e.label.startsWith(label));
@@ -232,7 +232,7 @@ export function delayText(insight) {
   return `${ms} ${over ? "over budget" : DELAY_WORDS[insight.issueType] || "delay"}`;
 }
 const DELAY_WORDS = {
-  "slow-interaction": "to next frame",
+  "slow-interaction": "to respond",
   "interaction-render-latency": "to first render",
   "long-task": "blocking",
   "network-blocking-render": "waiting",
@@ -258,3 +258,6 @@ export function insightFigures(insight) {
 export function timeToHeaders(e) {
   return isNum(e.responseStart) && e.responseStart >= e.timestamp ? e.responseStart - e.timestamp : null;
 }
+
+/** Span name without the duration the engine appends to long tasks: every view shows the duration next to it. */
+export const spanName = (span) => (span.kind === "longtask" ? span.label.replace(/ \d+ ?ms$/, "") : span.label);

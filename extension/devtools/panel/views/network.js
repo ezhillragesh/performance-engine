@@ -78,7 +78,7 @@ export function createNetworkView(ctx) {
         replaceChildren(
           tr,
           cell(col.method, h("span", { class: "mono", text: e.method })),
-          cell(col.url, ellipsis(shortUrl(e.url, 300), "mono")),
+          cell(col.url, h("div", { class: "cell-url" }, ellipsis(shortUrl(e.url, 300), "mono"), e.progressive ? h("span", { class: "caption", title: "The page rendered this response while it was still arriving", text: "streamed" }) : null)),
           h("td", { class: [col.status.className, failedReq ? "text-bad" : ""], title: e.error || null, text: statusText }),
           cell(col.timestamp, formatWallTime(snap.timeOrigin, e.timestamp)),
           cell(col.duration, h("span", { class: ["cell-bar", failedReq ? "is-bad" : e.fromCache ? "is-cached" : ""], style: { width: `${(e.duration / max) * 100}%` } }), h("span", { text: formatMs(e.duration) })),

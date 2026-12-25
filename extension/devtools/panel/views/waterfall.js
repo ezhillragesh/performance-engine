@@ -1,6 +1,6 @@
 // Span waterfall of one trace, shared by the Insights and Traces views.
 import { h, replaceChildren, ellipsis } from "../dom.js";
-import { formatMs, niceTicks, pluralize } from "../format.js";
+import { formatMs, niceTicks, pluralize, spanName } from "../format.js";
 import { flattenSpanTree } from "../derive.js";
 
 const TICK_MIN_PX = 64; // room for the longest tick label ("1.25 s") plus a gap
@@ -31,8 +31,8 @@ export function waterfall(trace, { maxRows = Infinity, animate = false } = {}) {
       const dur = formatMs(span.end - span.start);
       return h(
         "div",
-        { class: "wf-row", role: "listitem", title: `${span.label}${span.detail ? `, ${span.detail}` : ""}, ${dur}` },
-        h("span", { class: "wf-name", style: { paddingLeft: `${Math.min(depth, 5) * 8}px` } }, h("span", { class: `kind-dot kind-${span.kind}`, "aria-hidden": "true" }), ellipsis(span.label)),
+        { class: "wf-row", role: "listitem", title: `${spanName(span)}${span.detail ? `, ${span.detail}` : ""}, ${dur}` },
+        h("span", { class: "wf-name", style: { paddingLeft: `${Math.min(depth, 5) * 8}px` } }, h("span", { class: `kind-dot kind-${span.kind}`, "aria-hidden": "true" }), ellipsis(spanName(span))),
         h("span", { class: "wf-track", "aria-hidden": "true" }, h("span", { class: `wf-bar kind-${span.kind}`, style: { left: `min(${left}%, calc(100% - 2px))`, width: `max(2px, ${pct(span.end) - left}%)` } })),
         h("span", { class: "wf-dur num", text: dur }),
       );

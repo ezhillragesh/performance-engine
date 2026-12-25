@@ -11,6 +11,7 @@ import {
   shortUrl,
   shortId,
   timeToHeaders,
+  spanName,
 } from "../format.js";
 import { timeDomain, eventEnd, packRows, isFailedRequest } from "../derive.js";
 
@@ -278,7 +279,7 @@ export function createTimelineView(ctx) {
     } else {
       const span = layout?.spans.get(target.getAttribute("data-span"));
       if (!span) return hideTooltip();
-      lines.push([capitalize(span.kind), span.label], ["Duration", formatMs(span.end - span.start)]);
+      lines.push([capitalize(span.kind), spanName(span)], ["Duration", formatMs(span.end - span.start)]);
       if (span.detail) lines.push(["Detail", span.detail]);
     }
     replaceChildren(
@@ -451,7 +452,7 @@ export function describeEvent(ev, timeOrigin, brief) {
       if (ev.scripts?.length) lines.push(["Script", `${ev.scripts[0].invoker}${ev.scripts[0].sourceFunctionName ? ` (${ev.scripts[0].sourceFunctionName})` : ""}`]);
       break;
     case "network":
-      lines = [["Request", `${ev.method} ${shortUrl(ev.url, 90)}`], ["Status", ev.status ? String(ev.status) : ev.error ? "failed" : "0"], ["Duration", formatMs(ev.duration)], timeToHeaders(ev) === null ? null : ["Time to headers", formatMs(timeToHeaders(ev))], ["Size", formatBytes(ev.responseSize)], at, ev.fromCache ? ["Cache", "served from cache"] : null, ev.error ? ["Error", ev.error] : null, !brief && ev.initiator ? ["Initiator", ev.initiator] : null];
+      lines = [["Request", `${ev.method} ${shortUrl(ev.url, 90)}`], ["Status", ev.status ? String(ev.status) : ev.error ? "failed" : "0"], ["Duration", formatMs(ev.duration)], timeToHeaders(ev) === null ? null : ["Time to headers", formatMs(timeToHeaders(ev))], ev.progressive ? ["Response", "streamed, rendered as it arrived"] : null, ["Size", formatBytes(ev.responseSize)], at, ev.fromCache ? ["Cache", "served from cache"] : null, ev.error ? ["Error", ev.error] : null, !brief && ev.initiator ? ["Initiator", ev.initiator] : null];
       break;
     case "render":
       lines = [["Render", `${ev.componentName}${ev.wasted ? " (wasted)" : ""}`], ["Duration", formatMs(ev.durationMs)], ev.phase ? ["Phase", ev.phase] : null, isNum(ev.selfDurationMs) ? ["Self", formatMs(ev.selfDurationMs)] : null, ev.changedProps?.length ? ["Changed props", ev.changedProps.join(", ")] : null, ev.stateChanged ? ["State", "changed"] : null, ev.contextChanged ? ["Context", "changed"] : null, ev.parentComponent ? ["Parent", ev.parentComponent] : null, !brief && isNum(ev.commitId) ? ["Commit", `#${ev.commitId}`] : null, at];
