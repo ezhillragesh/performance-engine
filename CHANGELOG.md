@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to this project are documented in this file. One version number covers the npm
-package `performance-engine` (`core/`) and the Perf Intelligence DevTools extension (`extension/`).
+package `performance-engine` (`core/`) and the performance-engine DevTools extension (`extension/`).
 The demo is not versioned.
 
 The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project
@@ -10,9 +10,80 @@ contain breaking changes, and they are listed under **Changed** or **Removed** w
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+You can now measure a page with one command, coding agents can read the findings, and slow renders are linked
+to the right click.
+
+**Upgrading from 0.4**
+
+- The extension is now "performance-engine DevTools" and its DevTools tab is "performance-engine". Look for that
+  name after you update. Settings use the same storage keys. The zip is
+  `performance-engine-devtools-<version>.zip`.
+- `NetworkEvent.error` is now `aborted`, `timeout`, `network error` or `HTTP <status>`. Code that matched the
+  browser's error text needs to match these values.
+- Some insight ids and messages changed. Typing gives one finding per run, long-task ids no longer contain the
+  script name, and times read "934 ms". Don't compare ids or text with 0.4 exports.
+
+### Added
+
+- **`npx performance-engine <url>`** opens a page in your installed Chrome, Chromium or Edge, records it while you
+  use it and prints the report. Nothing to install and no code to change. It uses a temporary profile, which it
+  deletes at the end. `--wait`, `--json` and `--headless` (loading only) are for scripts and agents. Tested on
+  macOS only.
+- **Reports for coding agents.** `npx performance-engine mcp` is an MCP server with two read-only tools, and
+  `npx performance-engine report --wait 60` prints a report in the terminal. Each finding has a `key` that stays
+  the same after a reload, so an agent can check whether its change worked. Reports go to `127.0.0.1` and
+  are off unless you turn them on ([ADR 0011](docs/adr/0011-agent-reports-over-loopback.md)).
+- **Setup in one import.** `import "performance-engine/auto"` starts the engine with agent reports on localhost.
+  It is an empty module in builds that use the `production` export condition, such as Vite's.
+- `session.getReport()`, `createReport()`, `formatReport()` and the `agent` option. Tools that can run script in
+  the page can call `__PERF_ENGINE_GLOBAL__.report("markdown")`. A report lists requests that are still
+  pending, and has no score when data is missing.
+- `NetworkEvent.responseStart` and `progressive`, and `UIEvent.typingRun`.
+- `llms.txt` in the package: a guide for coding agents.
+
 ### Changed
 
-- READMEs link to the article explaining why the project exists and how causal tracing works.
+- The panel opens on Insights with the first finding selected, and its tabs always show their labels.
+- The demo is a single page: trigger a problem and read the engine's diagnosis next to it.
+- Typing in one field gives one keystroke finding for the whole run. Before, each key gave its own.
+  `metadata.typingRun`, `keystrokeCount` and `traceIds` say what it covers.
+- The `rendersPerInteraction` budget counts re-renders in the busiest second of an interaction. First mounts
+  no longer count, so opening a large view does not fail it.
+- `package.json` lists `./dist/auto.js` under `sideEffects` instead of `false`. The main entry still has none.
+
+### Fixed
+
+- A click whose render took longer than about 120 ms lost that render, so the slowest clicks had no
+  explanation. The render is now linked to the click.
+- Typing in a field and then clicking a button blamed the field for the button's work.
+- Renders after `await response.json()` were not linked to the click when the body was slow to arrive. Renders of
+  a streamed answer are now linked too, for up to 60 seconds.
+- React updates that finish after the interaction, such as transitions, are linked to the interaction
+  that scheduled them.
+- Long tasks were blamed on React's own functions. They now name your handler or component, and say when
+  the link to a click is matched by time.
+- One very large commit could push the click that caused it out of the event store.
+- The engine's own work could be reported as a long task of your app. It is now measured, subtracted and shown as
+  `totals.engineMs` in the report.
+- Streamed responses were reported as blocking the UI even though it updated while they arrived.
+- Cancelled requests counted as failed.
+- `useMemo` counted as a state change, which could report state thrashing that was not there.
+- "Synchronous work in the handler" appeared as a cause without evidence for it.
+- The panel dropped insights with very long ids.
+
+### Security
+
+- Error messages from failed requests are no longer stored. They could contain private text.
+
+### Internal
+
+- Contributor guide, code of conduct, pull request template and feature request form removed. Build and
+  release steps are in `docs/DEVELOPMENT.md`.
+- ADR 0010 states which attribution is explicit and which is based on time. It replaces the absolute
+  wording of ADR 0001.
+- Shorter READMEs, which link to the article explaining why the project exists.
 
 ## [0.4.2] - 2026-12-10
 
@@ -231,7 +302,8 @@ The initial prototype: DOM, `fetch`/XHR and manual render tracking, a bounded ev
 events), six rule-based issue types, and a DevTools panel fed by continuous `INSIGHTS_UPDATE` and
 `EVENTS_UPDATE` messages.
 
-[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/ezhillragesh/performance-engine/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/ezhillragesh/performance-engine/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/ezhillragesh/performance-engine/compare/a361c86...v0.4.0

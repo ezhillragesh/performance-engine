@@ -1,8 +1,12 @@
 {
   "name": "performance-engine",
-  "version": "0.4.2",
-  "description": "Find out why your web app feels slow. Links each click to the requests, React renders and long tasks it caused, and explains the problem with evidence and a fix. Web Vitals, budgets, a11y audit. Zero dependencies.",
+  "version": "0.5.0",
+  "description": "Find out why a click in your web app is slow: npx performance-engine <url>. Links interactions to the requests, long tasks and React renders that followed, and explains the delay. CLI, MCP server for coding agents, Chrome DevTools panel.",
   "keywords": [
+    "cli",
+    "ai-agents",
+    "mcp-server",
+    "mcp",
     "performance",
     "web-performance",
     "react",
@@ -41,7 +45,12 @@
   "license": "MIT",
   "author": "Ezhill Ragesh",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/auto.js"
+  ],
+  "bin": {
+    "performance-engine": "dist/node/cli.js"
+  },
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -51,12 +60,18 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./auto": {
+      "types": "./dist/auto.d.ts",
+      "production": "./dist/auto.noop.js",
+      "default": "./dist/auto.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "engines": {
     "node": ">=18"
@@ -66,8 +81,8 @@
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && tsc -p tsconfig.build.json && node -e \"require('node:fs').copyFileSync('../THIRD_PARTY_NOTICES.md','dist/THIRD_PARTY_NOTICES.md')\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "npm run clean && tsc -p tsconfig.build.json && tsc -p tsconfig.node.json && node scripts/build-launch.mjs && node -e \"require('node:fs').copyFileSync('../THIRD_PARTY_NOTICES.md','dist/THIRD_PARTY_NOTICES.md')\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "npm run test:core && npm run test:a11y",
     "test:core": "vitest run",
     "test:a11y": "vitest run -c vitest.a11y.config.ts",

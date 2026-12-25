@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "performance-engine DevTools",
   "short_name": "performance-engine",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Explains slow clicks: traces from interaction to requests and React renders, with cause and fix. Web Vitals, accessibility audit.",
   "homepage_url": "https://github.com/ezhillragesh/performance-engine",
   "minimum_chrome_version": "116",
