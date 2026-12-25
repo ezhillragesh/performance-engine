@@ -8,9 +8,12 @@
  * handler in particular) stays inert while it is not the owner.
  */
 
+import type { PerfReport, ReportOptions } from "../report/report.js";
 import type { EngineMode } from "../types/protocol.js";
 
 export const ENGINE_GLOBAL_KEY = "__PERF_ENGINE_GLOBAL__";
+
+type PerfEngineAgentSetting = boolean | { url?: string };
 
 export interface PerfEngineGlobal {
   kind: EngineMode;
@@ -20,6 +23,14 @@ export interface PerfEngineGlobal {
   /** Identity of the module copy that registered (opaque). */
   copy?: object;
   engineVersion?: string;
+  /** The session's `agent` setting (v0.5+). A session that replaces it without one of its own takes it over. */
+  agent?: PerfEngineAgentSetting;
+  /**
+   * Report of the registered session, for browser tools that can evaluate
+   * JavaScript in the page (v0.5+). "json" (default) returns a `PerfReport`,
+   * "markdown" a string.
+   */
+  report?: (format?: "json" | "markdown", options?: ReportOptions) => PerfReport | string;
 }
 
 /** Unique per module copy: two bundles of core get two different tokens. */

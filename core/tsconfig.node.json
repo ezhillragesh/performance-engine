@@ -1,0 +1,13 @@
+{
+  // The CLI (dist/node): Node types, no DOM. Emits next to tsconfig.build.json's output.
+  "extends": "./tsconfig.build.json",
+  "compilerOptions": {
+    "lib": ["ES2021"],
+    "types": ["node"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "declaration": false
+  },
+  "include": ["node/**/*.ts"],
+  "exclude": ["dist", "node_modules"]
+}

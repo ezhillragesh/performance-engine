@@ -26,7 +26,7 @@ import {
   setStorePaused,
 } from "./logger/store.js";
 import { startEventTracking } from "./tracker/eventTracker.js";
-import { startNetworkTracking } from "./tracker/networkTracker.js";
+import { getOpenRequests, startNetworkTracking } from "./tracker/networkTracker.js";
 import { startPerformanceTracking } from "./tracker/performanceTracker.js";
 import { setRenderTrackingEnabled } from "./tracker/renderTracker.js";
 import { emptyWebVitals, startWebVitalsTracking, type WebVitalsTracker } from "./tracker/webVitals.js";
@@ -36,6 +36,9 @@ import { resetTraceContext, runDetached } from "./trace/traceContext.js";
 import { setActionTrackingEnabled } from "./trace/actions.js";
 import { getReactInstrumentationStatus, isReactInstrumented } from "./react/instrumentReact.js";
 import { startDevtoolsBridge } from "./bridge/devtoolsBridge.js";
+import { resolveAgentEndpoint, startAgentClient, type AgentOptions } from "./bridge/agentClient.js";
+import { createReport, RENDERS_OFF, type PerfReport, type ReportOptions } from "./report/report.js";
+import { formatReport } from "./report/markdown.js";
 import { clearEngineGlobal, COPY_TOKEN, readEngineGlobal, writeEngineGlobal } from "./runtime/engineGlobal.js";
 
 export interface DevtoolsOptions {
@@ -75,6 +78,14 @@ export interface PerfEngineConfig {
   interactionWindowMs?: number;
   /** Default true in browsers: starts the DevTools bridge. */
   devtools?: boolean | DevtoolsOptions;
+  /**
+   * Default false. Sends reports to a coding agent's hub on this machine
+   * (`npx performance-engine mcp` or `report`). Loopback URLs only; any other
+   * URL is refused. When left out while a session with `agent` is running in
+   * the page (`performance-engine/auto`), its setting is kept. See
+   * docs/CORE_API.md, "Agent reports".
+   */
+  agent?: boolean | AgentOptions;
   debug?: boolean;
   /** Full current list, called whenever it changes. */
   onInsights?: (insights: Insight[]) => void;
@@ -116,6 +127,8 @@ export interface PerfEngineSession {
   /** Core Web Vitals of the page so far (page-lifetime: not reset by `clear()`). */
   getWebVitals(): WebVitals;
   getSnapshot(options?: SnapshotOptions): PerfSnapshot;
+  /** Short digest for a coding agent or a bug report; `formatReport()` turns it into Markdown. */
+  getReport(options?: ReportOptions): PerfReport;
   getBudgets(): PerformanceBudgets;
   setBudgets(budgets: Partial<PerformanceBudgets>): void;
   pause(): void;
@@ -204,6 +217,9 @@ function stopForeignSession(debug: boolean): void {
 export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSession {
   // Untyped callers (plain JS, a config loaded from JSON) may pass null.
   const config: PerfEngineConfig = userConfig !== null && typeof userConfig === "object" ? userConfig : {};
+  // The app's own start after `performance-engine/auto` must not silence it, whichever copy of core runs it.
+  const running = readEngineGlobal();
+  const agent = config.agent ?? (running?.kind === "app" ? running.agent : undefined);
   activeSession?.stop();
   const mode: EngineMode = config.mode === "injected" ? "injected" : "app";
   const debug = config.debug ?? false;
@@ -224,6 +240,9 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     trackInteractions: sampled && (config.trackInteractions ?? true),
     trackWebVitals: sampled && (config.trackWebVitals ?? true),
   });
+
+  // Taken before the network tracker wraps fetch, so agent reports are never recorded as app traffic.
+  const pageFetch: typeof fetch | undefined = typeof window !== "undefined" ? globalThis.fetch : undefined;
 
   const cleanups: Array<() => void> = [];
   const guard = (start: () => () => void): void => {
@@ -383,6 +402,16 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     };
   };
 
+  const getReport = (options?: ReportOptions): PerfReport =>
+    createReport(getSnapshot(), options, {
+      page: typeof location !== "undefined" ? location.href : undefined,
+      react: getReactInstrumentationStatus(),
+      reactOnPage: getReactInstrumentationStatus() === "waiting" ? isReactOnPage() : undefined,
+      sampled,
+      notRecorded: sampled ? notRecorded(features) : [],
+      openRequests: features.trackNetwork && !stopped && ownsStore() ? getOpenRequests() : [],
+    });
+
   const intervalMs = Math.min(MAX_TIMER_MS, Math.max(MIN_ANALYSIS_INTERVAL_MS, finiteOr(config.analysisIntervalMs, DEFAULT_ANALYSIS_INTERVAL_MS)));
   let reactChecked = false;
   // An unsampled session has nothing to analyse: no timer at all.
@@ -406,6 +435,7 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
   (intervalId as { unref?: () => void } | undefined)?.unref?.();
 
   let stopBridge: () => void = () => undefined;
+  let stopAgent: () => void = () => undefined;
 
   const session: PerfEngineSession = {
     sessionId,
@@ -428,6 +458,7 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     getSummary,
     getWebVitals: readVitals,
     getSnapshot,
+    getReport,
     getBudgets: () => ({ ...budgets }),
     setBudgets(partial: Partial<PerformanceBudgets>): void {
       budgets = resolveBudgets(partial, budgets);
@@ -471,10 +502,12 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
           // ignore
         }
       }
-      try {
-        stopBridge();
-      } catch {
-        // ignore
+      for (const stopClient of [stopBridge, stopAgent]) {
+        try {
+          stopClient();
+        } catch {
+          // ignore
+        }
       }
       listeners.clear();
       resetListeners.clear();
@@ -503,9 +536,61 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     }
   }
 
+  if (sampled && agent && typeof window !== "undefined") {
+    const endpoint = resolveAgentEndpoint(agent);
+    if (!endpoint) console.warn("[performance-engine] agent.url must be http://localhost:<port> or http://127.0.0.1:<port>; reports are not sent.");
+    else if (typeof pageFetch === "function") stopAgent = startAgentClient(session, endpoint, pageFetch);
+  }
+
   activeSession = session;
-  if (sampled) writeEngineGlobal({ kind: mode, sessionId, stop: () => session.stop(), copy: COPY_TOKEN, engineVersion: ENGINE_VERSION });
+  if (sampled) {
+    writeEngineGlobal({
+      kind: mode,
+      sessionId,
+      stop: () => session.stop(),
+      copy: COPY_TOKEN,
+      engineVersion: ENGINE_VERSION,
+      agent,
+      report: (format, options) => (format === "markdown" ? formatReport(getReport(options)) : getReport(options)),
+    });
+  }
   return session;
+}
+
+/** Elements searched for React's marks. A root is near the top of the document. */
+const MAX_REACT_SEARCH = 1000;
+
+/** Whether React DOM rendered or hydrated here: it marks its root and elements with own properties. Undefined when it cannot be checked. */
+function isReactOnPage(): boolean | undefined {
+  try {
+    const marked = (node: object): boolean => Object.keys(node).some((key) => /^(?:__react(?:Container|Fiber|InternalInstance)\$|_reactRootContainer$)/.test(key));
+    if (marked(document)) return true;
+    const elements = document.getElementsByTagName("*");
+    for (let i = 0; i < elements.length && i < MAX_REACT_SEARCH; i += 1) if (marked(elements[i]!)) return true;
+    return false;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What this session cannot see, in words: turned off in the config or missing in this browser. */
+function notRecorded(features: PerfEngineFeatures): string[] {
+  let supported: readonly string[] = [];
+  try {
+    supported = PerformanceObserver.supportedEntryTypes ?? [];
+  } catch {
+    // no PerformanceObserver
+  }
+  const out: string[] = [];
+  if (!features.trackEvents) out.push("clicks and typing (off)");
+  if (!features.trackNetwork) out.push("network requests (off)");
+  if (!features.trackRenders) out.push(RENDERS_OFF);
+  if (!features.trackLongTasks) out.push("long tasks (off)");
+  else if (!supported.includes("long-animation-frame") && !supported.includes("longtask")) out.push("long tasks (not supported by this browser)");
+  if (!features.trackInteractions) out.push("interaction latency (off)");
+  else if (!supported.includes("event")) out.push("interaction latency (not supported by this browser)");
+  if (!features.trackWebVitals) out.push("Web Vitals (off)");
+  return out;
 }
 
 /** Custom rules run before the budget rule so it can see their coverage. */

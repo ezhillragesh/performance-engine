@@ -29,6 +29,10 @@ export * from "./tracker/id.js";
 export * from "./react/instrumentReact.js";
 
 export * from "./bridge/devtoolsBridge.js";
+export type { AgentOptions } from "./bridge/agentClient.js";
+export { createReport, REPORT_VERSION } from "./report/report.js";
+export type { PendingRequest, PerfFinding, PerfReport, ReportEnvironment, ReportOptions, ReportReactStatus } from "./report/report.js";
+export { formatReport } from "./report/markdown.js";
 export { ENGINE_GLOBAL_KEY, readEngineGlobal, type PerfEngineGlobal } from "./runtime/engineGlobal.js";
 
 // Runtime accessibility audit (core/a11y). Named exports only: nothing runs at import time, so
