@@ -1,4 +1,4 @@
-# Runs the same gates as `npm run check` at the repo root (see CONTRIBUTING.md), one job per subsystem.
+# Runs the same gates as `npm run check` at the repo root (see docs/DEVELOPMENT.md), one job per subsystem.
 name: CI
 
 on:
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Dev tooling needs ^22.22.2 || ^24.15.0 || >=26 (jsdom 30, vite 8). The published package itself is plain ESM.
+  # Dev tooling needs ^22.22.2 || ^24.15.0 || >=26 (jsdom 31, vite 8). The published package itself is plain ESM.
   NODE_VERSION: lts/*
 
 jobs:
@@ -32,6 +32,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: core/package-lock.json
+      - name: Remember the tooling Node
+        id: tooling
+        run: echo "dir=$(dirname "$(command -v node)")" >> "$GITHUB_OUTPUT"
       - name: Install
         run: npm ci
         working-directory: core
@@ -46,6 +49,19 @@ jobs:
         working-directory: core
       - name: Vendor drift (extension/vendor must match core)
         run: node scripts/check-vendor.mjs
+      # The published package supports Node 18; the tooling above does not.
+      - uses: actions/setup-node@v7
+        id: node18
+        with:
+          node-version: 18
+          package-manager-cache: false
+      - name: The packed package and its commands on Node 18
+        run: |
+          node18="$(command -v node)"
+          "$node18" --version
+          PATH="$TOOLING_NODE:$PATH" PACKAGE_NODE="$node18" node core/scripts/check-package.mjs
+        env:
+          TOOLING_NODE: ${{ steps.tooling.outputs.dir }}
 
   extension:
     name: extension (syntax)
@@ -92,6 +108,11 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
         working-directory: demo
+      - name: Install core (for the attribution check)
+        run: npm ci
+        working-directory: core
+      - name: Attribution in an ordinary React app, dev and production
+        run: node core/scripts/check-attribution.mjs
       - name: End-to-end (every scenario, dev server and production build)
         run: npm run e2e
         working-directory: demo
