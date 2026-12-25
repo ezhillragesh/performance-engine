@@ -5,11 +5,11 @@ import { cleanText, escapeMarkdown } from "./text.js";
 import { isUnfinished, type PendingRequest, type PerfFinding, type PerfReport } from "./report.js";
 
 const BUDGET_TEXT: Record<BudgetKey, [name: string, unit: string]> = {
-  interactionLatencyMs: ["interaction latency (p75)", "ms"],
-  longTaskMs: ["longest long task", "ms"],
-  componentRenderMs: ["slowest component render", "ms"],
+  interactionLatencyMs: ["interaction latency (p75)", " ms"],
+  longTaskMs: ["longest long task", " ms"],
+  componentRenderMs: ["slowest component render", " ms"],
   rendersPerInteraction: ["renders per interaction", ""],
-  networkRequestMs: ["slowest request", "ms"],
+  networkRequestMs: ["slowest request", " ms"],
   wastedRenderPct: ["wasted renders", "%"],
 };
 
@@ -51,7 +51,7 @@ function vitalsLine(report: PerfReport): string {
   const v = report.vitals;
   const parts: string[] = [];
   const ms = (name: string, value: number | null): void => {
-    if (value !== null) parts.push(`${name} ${Math.round(value)}ms`);
+    if (value !== null) parts.push(`${name} ${Math.round(value)} ms`);
   };
   ms("LCP", v.lcp);
   ms("INP", v.inp);
@@ -62,7 +62,7 @@ function vitalsLine(report: PerfReport): string {
 }
 
 function findingLines(f: PerfFinding, index: number): string[] {
-  const facts = [`${f.delayMs}ms${f.estimated ? " (estimated)" : ""}`, `confidence ${f.confidence}`];
+  const facts = [`${f.delayMs} ms${f.estimated ? " (estimated)" : ""}`, `confidence ${f.confidence}`];
   if (f.count > 1) facts.push(`seen ${f.count} times, worst shown`);
   const lines = [`## ${index}. ${f.severity}: ${f.type} in ${code(f.source)}`, "", `- Problem: ${prose(f.message)}`, `- Delay: ${facts.join(", ")}`];
   // The timeline starts with the trigger.
@@ -89,6 +89,7 @@ export function formatReport(report: PerfReport): string {
   lines.push(
     `- Recorded: ${plural(t.interactions, "interaction")}, ${plural(t.renders, "render")}, ${plural(t.requests, "request")}, ${plural(t.longTasks, "long task")}`,
   );
+  if (t.engineMs !== undefined) lines.push(`- performance-engine's own work: ${t.engineMs} ms in total, not counted above or in findings`);
   const vitals = vitalsLine(report);
   if (vitals) lines.push(`- Web Vitals: ${vitals}`);
   if (report.budgets.length > 0) {

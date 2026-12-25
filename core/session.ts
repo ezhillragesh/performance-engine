@@ -31,6 +31,7 @@ import { startPerformanceTracking } from "./tracker/performanceTracker.js";
 import { setRenderTrackingEnabled } from "./tracker/renderTracker.js";
 import { emptyWebVitals, startWebVitalsTracking, type WebVitalsTracker } from "./tracker/webVitals.js";
 import { generateSessionId, getCurrentSessionId, setCurrentSessionId } from "./tracker/id.js";
+import { appWork, getSelfTime, ownWork, resetSelfTime } from "./tracker/selfTime.js";
 import { getTimeOrigin, now } from "./tracker/time.js";
 import { resetTraceContext, runDetached } from "./trace/traceContext.js";
 import { setActionTrackingEnabled } from "./trace/actions.js";
@@ -192,7 +193,7 @@ function insightsSignature(insights: readonly Insight[]): string {
 function safeCall<A>(fn: ((arg: A) => void) | undefined, arg: A, debug: boolean): void {
   if (!fn) return;
   try {
-    fn(arg);
+    appWork(() => fn(arg));
   } catch (error) {
     if (debug) console.warn("[perf-engine] listener threw", error);
   }
@@ -231,6 +232,7 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
   setCurrentSessionId(sessionId);
   resetStore(finiteOr(config.maxEvents, DEFAULT_MAX_STORE_SIZE));
   resetTraceContext();
+  resetSelfTime();
 
   const features: PerfEngineFeatures = Object.freeze({
     trackEvents: sampled && (config.trackEvents ?? true),
@@ -280,7 +282,10 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
   };
 
   const customRules = Array.isArray(config.customRules)
-    ? config.customRules.filter((rule): rule is AnalysisRule => rule !== null && typeof rule === "object" && typeof rule.run === "function")
+    ? config.customRules.filter((rule): rule is AnalysisRule => rule !== null && typeof rule === "object" && typeof rule.run === "function").map(
+        // The app's code: its time is not the engine's.
+        (rule): AnalysisRule => ({ name: rule.name, run: (context, options) => appWork(() => rule.run(context, options)) }),
+      )
     : [];
   const rules: readonly AnalysisRule[] = config.replaceDefaultRules ? customRules : insertBeforeBudgetRule(defaultRules, customRules);
   const interactionWindowMs = config.interactionWindowMs ?? DEFAULT_INTERACTION_WINDOW_MS;
@@ -331,7 +336,8 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     else deliver();
   };
 
-  const runAnalysis = (force: boolean, mode: Notify): void => {
+  const runAnalysis = (force: boolean, mode: Notify): void => ownWork(() => analyse(force, mode));
+  const analyse = (force: boolean, mode: Notify): void => {
     // A replaced session keeps its last results instead of analysing another session's events.
     if (analyzing || !ownsStore()) return;
     const version = getStoreVersion();
@@ -380,7 +386,8 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
     return summary ?? computeSummary([], [], budgets);
   };
 
-  const getSnapshot = (options: SnapshotOptions = {}): PerfSnapshot => {
+  const getSnapshot = (options?: SnapshotOptions): PerfSnapshot => ownWork(() => createSnapshot(options));
+  const createSnapshot = (options: SnapshotOptions = {}): PerfSnapshot => {
     ensureFresh();
     const owner = ownsStore();
     const stats = getStoreStats();
@@ -399,10 +406,12 @@ export function initPerfEngine(userConfig: PerfEngineConfig = {}): PerfEngineSes
       summary: getSummary(),
       budgets: { ...budgets },
       vitals: readVitals(),
+      selfTime: getSelfTime(),
     };
   };
 
-  const getReport = (options?: ReportOptions): PerfReport =>
+  const getReport = (options?: ReportOptions): PerfReport => ownWork(() => buildReport(options));
+  const buildReport = (options?: ReportOptions): PerfReport =>
     createReport(getSnapshot(), options, {
       page: typeof location !== "undefined" ? location.href : undefined,
       react: getReactInstrumentationStatus(),

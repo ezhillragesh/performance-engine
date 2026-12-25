@@ -105,7 +105,7 @@ describe("createReport", () => {
     const report = createReport(snapshotOf([...b.events, task]), {}, ACTIVE);
     const text = JSON.stringify(report);
     expect(report.findings.some((f) => f.type === "long-task" && f.evidence.some((e) => e.includes("matched by time")))).toBe(true);
-    expect(text).toContain("overlapping long task 300ms");
+    expect(text).toContain("overlapping long task 300 ms");
     expect(text).not.toMatch(/caus(ed|ally)[^"]*long task/i);
   });
 });
@@ -148,7 +148,7 @@ describe("privacy", () => {
     b.commitAt(1750, ["App"]);
     const report = createReport(snapshotOf(b.events), {}, ACTIVE);
     expect(JSON.stringify(report)).not.toContain("jane@example.com");
-    expect(JSON.stringify(report)).toContain("GET /api/pay 700ms (failed)");
+    expect(JSON.stringify(report)).toContain("GET /api/pay 700 ms (failed)");
   });
 
   it("strips credentials and query values", () => {

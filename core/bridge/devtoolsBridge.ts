@@ -18,6 +18,7 @@ import {
   type PanelCommandMessage,
   type PerfSnapshot,
 } from "../types/protocol.js";
+import { ownWork } from "../tracker/selfTime.js";
 import { getTimeOrigin, now } from "../tracker/time.js";
 
 /** The subset of PerfEngineSession the bridge needs (keeps it testable). */
@@ -167,7 +168,8 @@ export function startDevtoolsBridge(session: BridgeSession, options: DevtoolsBri
     post({ source: PAGE_MESSAGE_SOURCE, version: PROTOCOL_VERSION, type: "HELLO", payload, timestamp: now() });
   };
 
-  const sendSnapshot = (): void => {
+  const sendSnapshot = (): void => ownWork(streamSnapshot);
+  const streamSnapshot = (): void => {
     try {
       const snapshot = session.getSnapshot({ maxEvents });
       lastSignature = signature();

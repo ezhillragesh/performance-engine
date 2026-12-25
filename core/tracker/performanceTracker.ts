@@ -5,7 +5,8 @@
  *
  * Entries arrive asynchronously, so trace attribution is by time: event
  * timing entries match the trigger whose timestamp is closest (±50ms); long
- * tasks match the trace that was active when they started.
+ * tasks match the trace that was active when they started. The engine's own
+ * work (selfTime.ts) is subtracted from both.
  */
 
 import type { InteractionEvent, LongTaskEvent, LongTaskScript } from "../types/events.js";
@@ -13,6 +14,7 @@ import { pushEvent } from "../logger/store.js";
 import { findTraceActiveAt, findTraceByTriggerTime } from "../trace/traceContext.js";
 import { describeTarget } from "./dom.js";
 import { generateEventId, getCurrentSessionId } from "./id.js";
+import { selfTimeWithin } from "./selfTime.js";
 import { cleanInvoker, cleanSourceUrl } from "./url.js";
 
 export interface PerformanceTrackingOptions {
@@ -48,6 +50,7 @@ interface LoafScriptLike {
   invokerType?: string;
   sourceURL?: string;
   sourceFunctionName?: string;
+  startTime?: number;
   duration?: number;
 }
 
@@ -100,21 +103,76 @@ export function mapLoafScripts(scripts: readonly LoafScriptLike[] | undefined): 
   return mapped.slice(0, MAX_SCRIPTS);
 }
 
+/** Browsers list only scripts longer than this. */
+const MIN_SCRIPT_MS = 5;
+
+/** Share of a task from which on it is the engine's, whatever little is left. */
+const MOSTLY_SELF = 0.5;
+
+function longPart(ms: number): number {
+  return Math.max(0, ms - LONG_TASK_BLOCKING_THRESHOLD_MS);
+}
+
+/** What is left of a task of `ms` when `self` of it was the engine's. */
+function withoutSelf(ms: number, self: number): number {
+  return self >= ms * MOSTLY_SELF ? 0 : ms - self;
+}
+
+/**
+ * Takes the engine's own work out of a frame: `scripts` without it, and how
+ * much of the blocking time it caused. A frame can hold several tasks, so this
+ * is done per script; work outside any reported script counts in full.
+ */
+function subtractSelf(scripts: readonly LoafScriptLike[], self: number): { scripts: LoafScriptLike[]; blocking: number } {
+  const rest: LoafScriptLike[] = [];
+  let blocking = 0;
+  let left = self;
+  for (const script of scripts) {
+    const ms = script.duration ?? 0;
+    const own = script.startTime === undefined ? 0 : Math.min(ms, selfTimeWithin(script.startTime, script.startTime + ms));
+    if (own === 0) {
+      rest.push(script);
+      continue;
+    }
+    left -= own;
+    const app = withoutSelf(ms, own);
+    blocking += longPart(ms) - longPart(app);
+    if (app > 0) rest.push({ ...script, duration: app });
+  }
+  // Scripts under 5 ms are not reported; they do not make a task long.
+  return { scripts: rest, blocking: blocking + (left > MIN_SCRIPT_MS ? left : 0) };
+}
+
 export function longTaskFromEntry(entry: LoafEntryLike, api: LongTaskEvent["api"]): LongTaskEvent {
-  const blocking =
+  const self = selfTimeWithin(entry.startTime, entry.startTime + entry.duration);
+  let { duration, scripts: rawScripts } = entry;
+  let blocking =
     api === "long-animation-frame" && typeof entry.blockingDuration === "number"
       ? entry.blockingDuration
       : Math.max(0, entry.duration - LONG_TASK_BLOCKING_THRESHOLD_MS);
+  if (self > 0 && api === "long-animation-frame") {
+    const app = subtractSelf(rawScripts ?? [], self);
+    rawScripts = app.scripts;
+    const appBlocking = Math.max(0, blocking - app.blocking);
+    // The browser adds the frame's rendering to its longest task. When that task was
+    // the engine's, only the app's own long scripts are left.
+    const mostlySelf = self >= (blocking + LONG_TASK_BLOCKING_THRESHOLD_MS) * MOSTLY_SELF;
+    blocking = mostlySelf ? Math.min(appBlocking, rawScripts.reduce((sum, s) => sum + longPart(s.duration ?? 0), 0)) : appBlocking;
+  } else if (self > 0) {
+    duration = withoutSelf(duration, self);
+    blocking = longPart(duration);
+  }
   const event: LongTaskEvent = {
     type: "longtask",
     api,
-    duration: round(entry.duration),
+    duration: round(duration),
     blockingDuration: round(blocking),
     timestamp: entry.startTime,
     eventId: generateEventId(),
     sessionId: getCurrentSessionId(),
   };
-  const scripts = api === "long-animation-frame" ? mapLoafScripts(entry.scripts) : undefined;
+  const scripts = api === "long-animation-frame" ? mapLoafScripts(rawScripts) : undefined;
+  if (self > 0) event.selfMs = round(self);
   if (scripts) event.scripts = scripts;
   const traceId = findTraceActiveAt(entry.startTime);
   if (traceId) event.traceId = traceId;
@@ -125,19 +183,24 @@ export function interactionFromEntry(entry: EventTimingEntryLike): InteractionEv
   const processingStart = entry.processingStart ?? entry.startTime;
   const processingEnd = entry.processingEnd ?? processingStart;
   const end = entry.startTime + entry.duration;
+  const before = selfTimeWithin(entry.startTime, processingStart);
+  const during = selfTimeWithin(processingStart, processingEnd);
+  const after = selfTimeWithin(processingEnd, end);
+  const self = before + during + after;
   const event: InteractionEvent = {
     type: "interaction",
     name: entry.name,
     interactionId: entry.interactionId ?? 0,
-    duration: round(entry.duration),
-    inputDelay: round(Math.max(0, processingStart - entry.startTime)),
-    processingMs: round(Math.max(0, processingEnd - processingStart)),
-    presentationDelay: round(Math.max(0, end - processingEnd)),
+    duration: round(Math.max(0, entry.duration - self)),
+    inputDelay: round(Math.max(0, processingStart - entry.startTime - before)),
+    processingMs: round(Math.max(0, processingEnd - processingStart - during)),
+    presentationDelay: round(Math.max(0, end - processingEnd - after)),
     target: describeTarget(entry.target ?? null),
     timestamp: entry.startTime,
     eventId: generateEventId(),
     sessionId: getCurrentSessionId(),
   };
+  if (self > 0) event.selfMs = round(self);
   const traceId = findTraceByTriggerTime(entry.startTime, 50);
   if (traceId) event.traceId = traceId;
   return event;
@@ -182,7 +245,9 @@ export function startPerformanceTracking(options: PerformanceTrackingOptions = {
     } else if (types.includes("longtask")) {
       const stop = observe("longtask", {}, (entries) => {
         for (const entry of entries) {
-          pushEvent(longTaskFromEntry(entry as unknown as LoafEntryLike, "longtask"));
+          const task = longTaskFromEntry(entry as unknown as LoafEntryLike, "longtask");
+          // Without the engine's own work it was not a long task.
+          if (task.selfMs === undefined || task.duration > LONG_TASK_BLOCKING_THRESHOLD_MS) pushEvent(task);
         }
       });
       if (stop) cleanups.push(stop);

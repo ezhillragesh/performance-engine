@@ -46,7 +46,7 @@ function spansFor(trace: InteractionTrace, latencyMs: number | undefined): { spa
     spans.push({
       id: `${trace.traceId}:lt:${task.eventId}`,
       kind: "longtask",
-      label: `Long task ${Math.round(taskLengthMs(task))}ms`,
+      label: `Long task ${Math.round(taskLengthMs(task))} ms`,
       start: round(task.timestamp),
       end: round(task.timestamp + task.duration),
       parentId: rootId,
@@ -68,7 +68,7 @@ function spansFor(trace: InteractionTrace, latencyMs: number | undefined): { spa
       end: round(reqEnd),
       parentId: rootId,
       eventId: req.eventId,
-      detail: `${req.status}${req.error ? ` ${req.error}` : ""} · ${Math.round(req.duration)}ms`,
+      detail: `${req.status}${req.error ? ` ${req.error}` : ""} · ${Math.round(req.duration)} ms`,
     });
   }
   requests.sort((a, b) => a.end - b.end);

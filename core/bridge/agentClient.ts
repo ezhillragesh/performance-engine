@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_AGENT_PORT } from "../report/loopback.js";
+import { ownWork } from "../tracker/selfTime.js";
 import { MAX_REPORT_LIMIT, type PerfReport, type ReportOptions } from "../report/report.js";
 
 export interface AgentOptions {
@@ -55,6 +56,14 @@ export interface AgentClientSession {
   subscribe(listener: () => void): () => void;
 }
 
+/** Building a report can wait for a gap in the page's own work, but not for long. */
+const IDLE_TIMEOUT_MS = 1000;
+
+function whenIdle(fn: () => void): void {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: IDLE_TIMEOUT_MS });
+  else fn();
+}
+
 /** `send` must be the page's own fetch, not the engine's wrapper, or the engine reports its own traffic. */
 export function startAgentClient(session: AgentClientSession, endpoint: string, send: typeof fetch): () => void {
   let stopped = false;
@@ -71,7 +80,10 @@ export function startAgentClient(session: AgentClientSession, endpoint: string, 
     repeating = repeat;
     timer = setTimeout(() => {
       timer = undefined;
-      void post();
+      whenIdle(() => {
+        // Everything up to the request, JSON included, is the engine's work.
+        if (!stopped && !busy) void ownWork(post);
+      });
     }, delay);
   };
 

@@ -35,6 +35,8 @@ export interface PerfSnapshot {
    * Same flat fields as the DevTools collector's vitals plus `attribution`.
    */
   vitals?: WebVitals;
+  /** The engine's own main-thread work since the session started, left out of the measurements (v0.5+). */
+  selfTime?: { totalMs: number; longestMs: number };
 }
 
 /** Which engine copy is talking: the app's own bundle or the extension-injected one. */

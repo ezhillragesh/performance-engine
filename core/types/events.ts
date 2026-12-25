@@ -161,6 +161,8 @@ export interface LongTaskEvent extends BaseEvent {
   api: "long-animation-frame" | "longtask";
   /** Script attribution (LoAF only). */
   scripts?: LongTaskScript[];
+  /** The engine's own work in it, ms. Already taken out of `blockingDuration`, `scripts` and a long task's `duration`. */
+  selfMs?: number;
 }
 
 /** Interaction latency measured by the browser (Event Timing API — basis of INP). */
@@ -176,6 +178,8 @@ export interface InteractionEvent extends BaseEvent {
   processingMs: number;
   presentationDelay: number;
   target: string;
+  /** The engine's own work during it, ms. Already taken out of the durations. */
+  selfMs?: number;
 }
 
 // ── Union ────────────────────────────────────────────────────────────

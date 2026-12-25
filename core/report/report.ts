@@ -79,7 +79,7 @@ export interface PerfFinding {
   fix: string;
   /** At most 4, strongest first. */
   evidence: string[];
-  /** At most 8 steps in time order: `click button#save`, `GET /api/x 900ms`, `render Table x6`. */
+  /** At most 8 steps in time order: `click button#save`, `GET /api/x 900 ms`, `render Table x6`. */
   chain?: string[];
 }
 
@@ -105,7 +105,14 @@ export interface PerfReport {
    * the page has no React or by choice.
    */
   incomplete: boolean;
-  totals: { interactions: number; renders: number; requests: number; longTasks: number };
+  totals: {
+    interactions: number;
+    renders: number;
+    requests: number;
+    longTasks: number;
+    /** The engine's own main-thread work, ms. Left out of the findings, budgets and score. */
+    engineMs?: number;
+  };
   vitals: Pick<WebVitals, "lcp" | "inp" | "cls" | "fcp" | "ttfb">;
   /** Budgets close to or over their limit. */
   budgets: { key: BudgetKey; actual: number; limit: number; status: "warn" | "fail" }[];
@@ -230,7 +237,7 @@ function evidenceText(e: Evidence): string {
   if (e.value === "time" || e.value === "time-window") return /matched by time/.test(e.label) ? e.label : `${e.label} (matched by time)`;
   // The label already gives the count, or names one task.
   if (e.unit === "count" && e.threshold === undefined && (e.label.includes(` ${e.value} `) || e.label.startsWith("Overlapping long task:"))) return e.label;
-  const unit = e.unit === "ms" || e.unit === "%" ? e.unit : "";
+  const unit = e.unit === "ms" ? " ms" : e.unit === "%" ? "%" : "";
   const limit = e.threshold === undefined ? "" : ` (threshold ${e.threshold}${unit})`;
   return `${e.label}: ${e.value}${typeof e.value === "number" ? unit : ""}${limit}`;
 }
@@ -255,10 +262,10 @@ function chainOf(trace: TraceSummary, trigger: string, clean: Clean): string[] {
       // The detail starts with the status; the rest can be error text.
       const status = Number(/^\d{1,3}(?=\s|$)/.exec(span.detail ?? "")?.[0]);
       const outcome = status === 0 ? " (failed)" : status >= 400 ? ` (HTTP ${status})` : "";
-      steps.push({ start: span.start, weight: 1e6 + ms, text: `${span.label} ${ms}ms${outcome}` });
+      steps.push({ start: span.start, weight: 1e6 + ms, text: `${span.label} ${ms} ms${outcome}` });
     } else if (span.kind === "longtask") {
       const script = span.detail && !REACT_INTERNAL.test(span.detail) ? span.detail : "";
-      steps.push({ start: span.start, weight: 1e6 + ms, text: `overlapping long task ${ms}ms${script ? ` in ${script}` : ""}` });
+      steps.push({ start: span.start, weight: 1e6 + ms, text: `overlapping long task ${ms} ms${script ? ` in ${script}` : ""}` });
     } else if (span.kind === "render") {
       const entry = renders.get(span.label);
       if (entry) {
@@ -409,6 +416,9 @@ function hasRenderTimings(snapshot: PerfSnapshot): boolean {
 /** As `notRecorded` names a session without render tracking. */
 export const RENDERS_OFF = "renders (off)";
 
+/** From here on a piece of the engine's own work is worth a note. */
+const LONG_TASK_MS = 50;
+
 /** Why the data may be incomplete, and whether any of it could hide a slow interaction. */
 function createNotes(snapshot: PerfSnapshot, env: ReportEnvironment, react: ReportReactStatus, interacted: boolean): { notes: string[]; complete: boolean; renders: boolean } {
   const { summary } = snapshot;
@@ -449,6 +459,10 @@ function createNotes(snapshot: PerfSnapshot, env: ReportEnvironment, react: Repo
     notes.push(`Not recorded here: ${env.notRecorded.join(", ")}.`);
     // Web Vitals describe the page load, not an interaction. Renders have their own headline.
     if (env.notRecorded.some((name) => name !== RENDERS_OFF && !name.startsWith("Web Vitals"))) complete = false;
+  }
+  const longest = Math.round(finite(snapshot.selfTime?.longestMs));
+  if (longest >= LONG_TASK_MS) {
+    notes.push(`performance-engine itself blocked this page for up to ${longest} ms at once. That is left out of the findings, budgets and score.`);
   }
   return { notes, complete, renders: !rendersOff && react !== "waiting" && react !== "not-installed" };
 }
@@ -505,6 +519,7 @@ export function createReport(snapshot: PerfSnapshot, options: ReportOptions = {}
     ...createFindings(snapshot, triggers, clean, options),
     notes,
   };
+  if (snapshot.selfTime) report.totals.engineMs = Math.round(finite(snapshot.selfTime.totalMs));
   if (!complete || !renders || isUnfinished(report)) report.score = null;
   return report;
 }

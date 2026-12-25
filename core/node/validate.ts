@@ -146,6 +146,7 @@ export function readReport(value: unknown, origin: string): PerfReport | null {
   const notes = texts(r.notes, MAX_NOTES, TEXT_CAPS.note);
   if (rejected > 0) notes.push(`${rejected} finding${rejected === 1 ? "" : "s"} from the page could not be read and ${rejected === 1 ? "is" : "are"} missing here.`);
   const score = amountOrNull(r.score);
+  const engineMs = amountOrNull(totals.engineMs);
   const report: PerfReport = {
     v: REPORT_VERSION,
     engineVersion: readVersion(r.engineVersion),
@@ -160,6 +161,7 @@ export function readReport(value: unknown, origin: string): PerfReport | null {
       renders: Math.round(amount(totals.renders)),
       requests: Math.round(amount(totals.requests)),
       longTasks: Math.round(amount(totals.longTasks)),
+      ...(engineMs === null ? {} : { engineMs: Math.round(engineMs) }),
     },
     vitals: {
       lcp: amountOrNull(vitals.lcp),

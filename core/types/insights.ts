@@ -31,7 +31,7 @@ export interface ImpactEstimate {
  */
 export interface Evidence {
   kind: "measurement" | "correlation" | "budget" | "heuristic";
-  /** Human description, e.g. "Renders within 160ms of click". */
+  /** Human description, e.g. "Renders within 160 ms of click". */
   label: string;
   value: number | string;
   unit?: "ms" | "count" | "%";
